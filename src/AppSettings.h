@@ -4,17 +4,34 @@
 #include <Preferences.h>
 #include "AppConfig.h"
 
+enum DeviceMode : uint8_t {
+  MODE_WASHER  = 0,  // ຕູ້ຊັກ 3 ອຸນຫະພູມ (Cold / Warm / Hot)
+  MODE_DRYER   = 1,  // ຕູ້ອົບຄູ່ OASIS Stacked (Upper #1 IO45 / Lower #2 IO46)
+  MODE_VENDING = 2,  // ຕູ້ຂາຍສິນຄ້າ ຫຼື ອື່ນໆ (+ / - Custom Amount)
+};
+
 struct AppSettings {
   String terminalId = "WASHER001";
   String mqttHost = config::MqttHost;
   uint16_t mqttPort = config::MqttPort;
   String mqttUser = config::MqttUser;
   String mqttPassword = config::MqttPassword;
-  uint8_t pulseCount[3] = {3, 4, 5};
-  uint16_t durationMinutes[3] = {25, 25, 25};
+  uint8_t deviceMode = MODE_WASHER;
+  uint8_t pulseCount[4] = {3, 4, 5, 1};
+  uint16_t durationMinutes[4] = {25, 25, 25, 5};
+  uint8_t dryerPulseCount[4] = {6, 6, 1, 1};
+  uint16_t dryerDurationMinutes[4] = {28, 28, 5, 5};
+  String dryerNo[2] = {"1", "2"};
+  uint32_t vendingStep = 5000;
+  uint32_t vendingMin = 5000;
+  uint32_t vendingMax = 100000;
+  uint32_t vendingInitial = 10000;
+  uint32_t lakPerPulse = 5000;
+  uint16_t pulseOnMs = 80;
+  uint16_t pulseOffMs = 120;
   uint8_t brightness = 255;
   uint8_t volume = 100;
-  String settingsPin = "1234";
+  String settingsPin = "8998";
   String wifiSsid = "UNITEL_Kan_plus";
   String wifiPassword = "Kan898998";
   String wifiSsid2 = "Elephant Wash & Dry";
@@ -26,4 +43,8 @@ struct AppSettings {
   void load();
   void save() const;
   void saveGatewayMode(bool bcelMode);
+  void saveDeviceMode(uint8_t mode);
+  void saveDryerNumbers(const String& no1, const String& no2);
+  const char* modeString() const;
+  static uint8_t parseModeString(const String& str, uint8_t fallback = MODE_WASHER);
 };

@@ -12,9 +12,12 @@ WasherView view;
 WasherController controller(settings, view);
 
 void setup() {
-  // Lock relay pin LOW immediately at power-on before any peripheral or splash init
+  // Lock both relay pins (IO45 = Upper #1, IO46 = Lower #2) LOW immediately at power-on
+  // before any peripheral or splash init
   pinMode(config::RelayPin, OUTPUT);
   digitalWrite(config::RelayPin, LOW);
+  pinMode(config::RelayPin2, OUTPUT);
+  digitalWrite(config::RelayPin2, LOW);
 
   Serial.begin(115200);
   delay(100);
@@ -48,4 +51,3 @@ void loop() {
   }
   controller.update();
 }
-

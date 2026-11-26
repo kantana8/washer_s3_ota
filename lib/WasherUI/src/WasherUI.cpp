@@ -859,6 +859,32 @@ void Application::flush(lv_disp_drv_t* lv_display, const lv_area_t* area, lv_col
   const int32_t ly1 = area->y1;
   const int32_t ly2 = area->y2;
   const int32_t lw = lx2 - lx1 + 1;
+  if (instance_->cap_rle_buf_) {
+    for (int32_t ly = ly1; ly <= ly2; ++ly) {
+      int32_t lx = lx1;
+      while (lx <= lx2) {
+        uint32_t c32 = lv_color_to32(pixels[(ly - ly1) * lw + (lx - lx1)]);
+        uint16_t px = static_cast<uint16_t>((((c32 >> 16) & 0xF8) << 8) |
+                                            (((c32 >> 8) & 0xFC) << 3) |
+                                            ((c32 & 0xFF) >> 3));
+        uint8_t run = 1;
+        while (lx + run <= lx2 && run < 255) {
+          uint32_t nc32 = lv_color_to32(pixels[(ly - ly1) * lw + (lx + run - lx1)]);
+          uint16_t npx = static_cast<uint16_t>((((nc32 >> 16) & 0xF8) << 8) |
+                                               (((nc32 >> 8) & 0xFC) << 3) |
+                                               ((nc32 & 0xFF) >> 3));
+          if (npx != px) break;
+          ++run;
+        }
+        if (instance_->cap_rle_len_ + 3 <= instance_->cap_rle_max_) {
+          instance_->cap_rle_buf_[instance_->cap_rle_len_++] = run;
+          instance_->cap_rle_buf_[instance_->cap_rle_len_++] = static_cast<uint8_t>(px >> 8);
+          instance_->cap_rle_buf_[instance_->cap_rle_len_++] = static_cast<uint8_t>(px & 0xFF);
+        }
+        lx += run;
+      }
+    }
+  }
 
   // Portrait bounds before 4-pixel rounding:
   // px_raw1 = 319 - ly2, px_raw2 = 319 - ly1

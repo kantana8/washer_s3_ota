@@ -191,6 +191,15 @@ class Application {
   uint16_t touchY() const { return touch_y_; }
   uint32_t touchSequence() const { return touch_sequence_; }
   uint32_t lastTouchAt() const { return last_touch_at_; }
+  void beginRleCapture(uint8_t* buf, size_t max_len) {
+    cap_rle_buf_ = buf;
+    cap_rle_max_ = max_len;
+    cap_rle_len_ = 0;
+  }
+  size_t endRleCapture() {
+    cap_rle_buf_ = nullptr;
+    return cap_rle_len_;
+  }
 
  private:
   static void flush(lv_disp_drv_t* display, const lv_area_t* area, lv_color_t* pixels);
@@ -212,6 +221,9 @@ class Application {
   uint32_t last_touch_at_ = 0;
   lv_color_t* draw_buffer_[2] = {nullptr, nullptr};
   uint16_t* rot_buffer_ = nullptr;
+  uint8_t* cap_rle_buf_ = nullptr;
+  size_t cap_rle_max_ = 0;
+  size_t cap_rle_len_ = 0;
   uint32_t draw_buffer_pixels_ = 0;
 };
 

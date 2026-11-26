@@ -11,6 +11,8 @@ enum class Page : uint8_t { Home, Select, QrCode, Payment, PaymentSuccess, Runni
 class WasherViewListener {
  public:
   virtual void onOptionSelected(uint8_t option) = 0;
+  virtual void onOptionSelectedWithAmount(uint8_t option, uint32_t amount, uint8_t multiplier = 1) = 0;
+  virtual bool onModeChangeRequested(uint8_t newMode) = 0;
   virtual void onBankSelected(const char* bankCode) = 0;
   virtual void onPricePageOpened() = 0;
   virtual void onBackRequested() = 0;
@@ -28,6 +30,12 @@ class WasherView {
   void playBootSplash();
   void update();
   void show(Page page);
+  void setDeviceMode(uint8_t mode);
+  uint8_t deviceMode() const { return deviceMode_; }
+  void setDryerRemaining(uint8_t cabIdx, uint32_t seconds);
+  void refreshDryerNumbers();
+  void setCustomAmount(uint32_t amount);
+  void setSuccessText(const char* text);
   void setPrice(uint8_t option, uint32_t price);
   void setSelectBankOption(uint8_t option);
   void setSelectedBank(const char* bankCode);
@@ -74,9 +82,26 @@ class WasherView {
   static void optionTabSelectEvent(lv_event_t* event);
   static void optionPulseAdjustEvent(lv_event_t* event);
   static void optionTestRelayEvent(lv_event_t* event);
+  static void pulseTimingAdjustEvent(lv_event_t* event);
+  static void dryerMultMinusEvent(lv_event_t* event);
+  static void dryerMultPlusEvent(lv_event_t* event);
+  static void dryerActionEvent(lv_event_t* event);
+  static void vendingStepEvent(lv_event_t* event);
+  static void vendingPresetEvent(lv_event_t* event);
+  static void vendingResetEvent(lv_event_t* event);
+  static void vendingConfirmEvent(lv_event_t* event);
+  static void modeBtnEvent(lv_event_t* event);
   void updateOptionTabDisplay();
+  void updatePulseTimingDisplay();
+  void updateModeSelectorUi();
 
   void buildPages();
+  void buildDryerGroup();
+  void buildVendingGroup();
+  void refreshSelectModeLayout();
+  void refreshDryerCabinetUi(uint8_t cabIdx, bool forceFull = false);
+  uint32_t effectiveVendingStep() const;
+  void refreshVendingUi();
   void buildSelectBankPage();
   void buildPinPage();
   void buildSettings();
@@ -96,6 +121,7 @@ class WasherView {
   AppSettings* settings_ = nullptr;
   WasherViewListener* listener_ = nullptr;
   Page currentPage_ = Page::Home;
+  uint8_t deviceMode_ = MODE_WASHER;
   uint32_t imageSwapAt_ = 0;
   uint32_t secretPressedAt_ = 0;
   uint32_t settingsButtonHideAt_ = 0;
@@ -106,7 +132,11 @@ class WasherView {
   bool mqttConnected_ = false;
   int rssi_ = -100;
   String enteredPin_;
-  uint32_t prices_[3] = {};
+  uint8_t pinFailCount_ = 0;
+  uint32_t pinLockoutUntilMs_ = 0;
+  uint32_t prices_[4] = {10000, 20000, 30000, 5000};
+  uint32_t customAmount_ = 10000;
+  uint8_t activeMultiplier_ = 1;
 
   washerui::Rect home_;
   washerui::Image homeImage_{&img_1};
@@ -132,15 +162,59 @@ class WasherView {
   washerui::Label selectTitle_{"ເລືອກຈ່າຍເງິນຕາມອຸນຫະພູມທີ່ເລືອກ"};
   washerui::Label selectSubTitle_{"Choose payment by temperature"};
   lv_obj_t* selectDivider_ = nullptr;
+  lv_obj_t* selectTimerPill_ = nullptr;
+  lv_obj_t* selectTimerLabel_ = nullptr;
   washerui::Button optionButtons_[3];
   washerui::Label priceLabels_[3];
   lv_obj_t* priceCards_[3] = {};
   washerui::Button selectBack_{LV_SYMBOL_LEFT};
 
+  // Dual Dryer Group (MODE_DRYER: Upper #1 IO45 & Lower #2 IO46 — Style 2 Red & Yellow Theme)
+  lv_obj_t* dryerGroup_ = nullptr;
+  lv_obj_t* dryerCabCard_[2] = {};
+  lv_obj_t* dryerHeaderPill_[2] = {};
+  lv_obj_t* dryerNumBadge_[2] = {};
+  lv_obj_t* dryerNumLabel_[2] = {};
+  lv_obj_t* dryerStatusBox_[2] = {};
+  lv_obj_t* dryerStatusBadge_[2] = {};
+  lv_obj_t* dryerIconRing_[2] = {};
+  lv_obj_t* dryerIconLabel_[2] = {};
+  lv_obj_t* dryerTimerLabel_[2] = {};
+  lv_obj_t* dryerReadyStrip_[2] = {};
+  lv_obj_t* dryerReadyLabel_[2] = {};
+  lv_obj_t* dryerMultRow_[2] = {};
+  lv_obj_t* dryerMultMinusBtn_[2] = {};
+  lv_obj_t* dryerMultPlusBtn_[2] = {};
+  lv_obj_t* dryerMultLabel_[2] = {};
+  lv_obj_t* dryerSubInfoLabel_[2] = {};
+  lv_obj_t* dryerActionShadow_[2] = {};
+  lv_obj_t* dryerActionBtn_[2] = {};
+  lv_obj_t* dryerActionTitle_[2] = {};
+  lv_obj_t* dryerActionPrice_[2] = {};
+  lv_obj_t* dryerActionPayBadge_[2] = {};
+  uint32_t dryerRemSec_[2] = {0, 0};
+  uint8_t dryerMult_[2] = {1, 1};
+  uint8_t dryerLastState_[2] = {0xFF, 0xFF};
+
+  // Vending Custom Amount Group (MODE_VENDING: +/- Amount & Quick Presets)
+  lv_obj_t* vendingGroup_ = nullptr;
+  lv_obj_t* vendingCard_ = nullptr;
+  lv_obj_t* vendingMinusBtn_ = nullptr;
+  lv_obj_t* vendingPlusBtn_ = nullptr;
+  lv_obj_t* vendingAmountBox_ = nullptr;
+  lv_obj_t* vendingAmountLabel_ = nullptr;
+  lv_obj_t* vendingPresetBtns_[6] = {};
+  lv_obj_t* vendingPresetLabels_[6] = {};
+  uint32_t vendingPresetVals_[6] = {5000, 10000, 15000, 25000, 50000, 100000};
+  lv_obj_t* vendingConfirmBtn_ = nullptr;
+  uint32_t vendingAmount_ = 10000;
+
   washerui::Rect selectBank_;
   washerui::Label selectBankTitle_{"ເລືອກທະນາຄານ ຫຼື ກະເປົາເງິນ"};
   washerui::Label selectBankSubTitle_{"Select Bank or E-Wallet"};
   lv_obj_t* selectBankDivider_ = nullptr;
+  lv_obj_t* selectBankTimerPill_ = nullptr;
+  lv_obj_t* selectBankTimerLabel_ = nullptr;
   washerui::Button selectBankBack_{LV_SYMBOL_LEFT};
   lv_obj_t* bankCards_[6] = {};
   lv_obj_t* selectBankBottomBar_ = nullptr;
@@ -262,10 +336,18 @@ class WasherView {
   lv_obj_t* brightnessValue_ = nullptr;
   lv_obj_t* volumeSlider_ = nullptr;
   lv_obj_t* volumeValue_ = nullptr;
+  lv_obj_t* modeBtns_[3] = {};
+  lv_obj_t* modeLockLabel_ = nullptr;
   uint8_t selectedOptionTab_ = 0;
-  lv_obj_t* optionTabBtns_[3] = {};
+  lv_obj_t* optionTabBtns_[4] = {};
+  lv_obj_t* optionTabBtnLabels_[4] = {};
+  lv_obj_t* optionCardTitleLabel_ = nullptr;
+  lv_obj_t* optionAdjBtnLabels_[4] = {};
   lv_obj_t* optionPulseLabel_ = nullptr;
-  lv_obj_t* timeDropdown_[3] = {};
+  lv_obj_t* pulseOnValLabel_ = nullptr;
+  lv_obj_t* pulseOffValLabel_ = nullptr;
+  lv_obj_t* pulseFreqLabel_ = nullptr;
+  lv_obj_t* timeDropdown_[4] = {};
   lv_obj_t* keyboard_ = nullptr;
   lv_obj_t* keyboardPreviewCont_ = nullptr;
   lv_obj_t* keyboardPreviewTitle_ = nullptr;

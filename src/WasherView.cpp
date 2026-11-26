@@ -2,6 +2,7 @@
 #include "AppConfig.h"
 
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 #include <time.h>
@@ -320,11 +321,17 @@ void WasherView::begin(AppSettings& settings, WasherViewListener& listener) {
   instance_ = this;
   settings_ = &settings;
   listener_ = &listener;
+  deviceMode_ = settings.deviceMode;
+  vendingAmount_ = settings.vendingInitial ? settings.vendingInitial : 10000;
+  customAmount_ = vendingAmount_;
   buildPages();
+  buildDryerGroup();
+  buildVendingGroup();
   buildSelectBankPage();
   buildPinPage();
   buildSettings();
   buildWifiScanPage();
+  refreshSelectModeLayout();
   show(Page::Home);
   playBootSplash();
   imageSwapAt_ = millis() + 4000;
@@ -704,7 +711,7 @@ void WasherView::buildPages() {
   lv_obj_align(otaTitle, LV_ALIGN_TOP_MID, 0, 72);
 
   lv_obj_t* otaWarn = lv_label_create(otaPopup_);
-  lv_label_set_text(otaWarn, (String(LV_SYMBOL_WARNING " ") + shapeLaoText("ກະລຸນາຢ່າປິດໄຟ (Do not turn off!)")).c_str());
+  lv_label_set_text(otaWarn, shapeLaoText("ກະລຸນາຢ່າປິດໄຟ (Do not turn off!)").c_str());
   lv_obj_set_style_text_color(otaWarn, lv_color_hex(0xFBBF24), 0);
   lv_obj_set_style_text_font(otaWarn, &notosanslao_shaped_20, 0);
   lv_obj_align(otaWarn, LV_ALIGN_TOP_MID, 0, 102);
@@ -751,34 +758,54 @@ void WasherView::buildPages() {
   selectTitle_.parent(select_);
   selectTitle_.font(&notosanslao_shaped_20); // Reduced Lao title size to 20px
   selectTitle_.textColor(0x0B2239); // Deep crisp navy
-  selectTitle_.align(Align::TopLeft, 130, 8); // Positioned at y=8 to align with back button
-  lv_obj_set_width(selectTitle_.native(), 340); // Width spans the gap between back button and right edge (130 to 470)
+  selectTitle_.align(Align::TopLeft, 108, 8); // Positioned at y=8 between back button and compact timer pill
+  lv_obj_set_width(selectTitle_.native(), 314);
   lv_obj_set_style_text_align(selectTitle_.native(), LV_TEXT_ALIGN_CENTER, 0);
 
   // Divider line (aligned with bottom edge of back button at y=58)
   selectDivider_ = lv_obj_create(select_.native());
-  lv_obj_set_size(selectDivider_, 340, 2);
-  lv_obj_set_pos(selectDivider_, 130, 58);
+  lv_obj_set_size(selectDivider_, 314, 2);
+  lv_obj_set_pos(selectDivider_, 108, 58);
   lv_obj_set_style_bg_color(selectDivider_, lv_color_hex(0x5CA2DC), 0);
   lv_obj_set_style_border_width(selectDivider_, 0, 0);
   lv_obj_clear_flag(selectDivider_, LV_OBJ_FLAG_SCROLLABLE);
 
   // Subtitle (centered below the title)
   selectSubTitle_.parent(select_);
-  selectSubTitle_.font(&lv_font_montserrat_14); // Reduced to Montserrat 14 for better fit
+  selectSubTitle_.font(&lv_font_montserrat_14);
   selectSubTitle_.textColor(0x2B4C6B);
   selectSubTitle_.text("Choose payment by temperature");
-  lv_obj_align_to(selectSubTitle_.native(), selectTitle_.native(), LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+  lv_obj_set_width(selectSubTitle_.native(), 314);
+  lv_obj_set_style_text_align(selectSubTitle_.native(), LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(selectSubTitle_.native(), 108, 36);
 
   // Redesigned select back button (centered back arrow and BACK text)
   selectBack_.parent(select_);
-  selectBack_.size(116, 50);
-  selectBack_.align(Align::TopLeft, 10, 8);
+  selectBack_.size(96, 48);
+  selectBack_.align(Align::TopLeft, 8, 8);
   selectBack_.color(0x0A5C9E);
   selectBack_.radius(8);
-  selectBack_.text(LV_SYMBOL_LEFT "  BACK");
+  selectBack_.text(LV_SYMBOL_LEFT " BACK");
   selectBack_.label().font(&lv_font_montserrat_20);
   selectBack_.onClicked(backClicked, this);
+
+  // Compact Top-Right Countdown Timer Pill on Screen 2 (Page::Select)
+  selectTimerPill_ = lv_obj_create(select_.native());
+  lv_obj_set_size(selectTimerPill_, 46, 26);
+  lv_obj_set_pos(selectTimerPill_, 426, 10);
+  lv_obj_set_style_radius(selectTimerPill_, 7, 0);
+  lv_obj_set_style_bg_color(selectTimerPill_, lv_color_hex(0x0B2239), 0);
+  lv_obj_set_style_bg_opa(selectTimerPill_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(selectTimerPill_, 1, 0);
+  lv_obj_set_style_border_color(selectTimerPill_, lv_color_hex(0x38BDF8), 0);
+  lv_obj_set_style_pad_all(selectTimerPill_, 0, 0);
+  lv_obj_clear_flag(selectTimerPill_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  selectTimerLabel_ = lv_label_create(selectTimerPill_);
+  lv_label_set_text_fmt(selectTimerLabel_, "%us", static_cast<unsigned>(config::PageTimeoutMs / 1000U));
+  lv_obj_set_style_text_font(selectTimerLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(selectTimerLabel_, lv_color_hex(0xFBBF24), 0);
+  lv_obj_center(selectTimerLabel_);
 
   // Swapped positions: HOT (left), WARM (middle), COLD (right)
   const char* laoNames[3] = {"ນ້ຳເຢັນ", "ນ້ຳອຸ່ນ", "ນ້ຳຮ້ອນ"};
@@ -892,14 +919,14 @@ void WasherView::buildPages() {
   qrTitle_.text("ສະແກນຈ່າຍເງິນດ້ວຍແອບທະນາຄານ");
   qrTitle_.font(&notosanslao_shaped_20); // Reduced Lao title size to 20px
   qrTitle_.textColor(0x0B2239); // Deep crisp navy
-  qrTitle_.align(Align::TopLeft, 130, 8); // Positioned at y=8 to align with back button
-  lv_obj_set_width(qrTitle_.native(), 340); // Width spans the gap between back button and right edge (130 to 470)
+  qrTitle_.align(Align::TopLeft, 120, 8); // Positioned at y=8 to align with back button
+  lv_obj_set_width(qrTitle_.native(), 350);
   lv_obj_set_style_text_align(qrTitle_.native(), LV_TEXT_ALIGN_CENTER, 0);
 
   // Divider line (aligned with bottom edge of back button at y=58)
   qrDivider_ = lv_obj_create(qr_.native());
-  lv_obj_set_size(qrDivider_, 340, 2);
-  lv_obj_set_pos(qrDivider_, 130, 58);
+  lv_obj_set_size(qrDivider_, 350, 2);
+  lv_obj_set_pos(qrDivider_, 120, 58);
   lv_obj_set_style_bg_color(qrDivider_, lv_color_hex(0x5CA2DC), 0);
   lv_obj_set_style_border_width(qrDivider_, 0, 0);
   lv_obj_clear_flag(qrDivider_, LV_OBJ_FLAG_SCROLLABLE);
@@ -909,15 +936,17 @@ void WasherView::buildPages() {
   qrSubTitle_.text("Scan to pay with Mobile Banking");
   qrSubTitle_.font(&lv_font_montserrat_14); // Reduced to Montserrat 14 for better fit
   qrSubTitle_.textColor(0x2B4C6B);
-  lv_obj_align_to(qrSubTitle_.native(), qrTitle_.native(), LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+  lv_obj_set_width(qrSubTitle_.native(), 350);
+  lv_obj_set_style_text_align(qrSubTitle_.native(), LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(qrSubTitle_.native(), 120, 36);
 
   // Redesigned QR back button (centered back arrow and BACK text)
   qrBack_.parent(qr_);
-  qrBack_.size(116, 50);
+  qrBack_.size(106, 50);
   qrBack_.align(Align::TopLeft, 10, 8);
   qrBack_.color(0x0A5C9E);
   qrBack_.radius(8);
-  qrBack_.text(LV_SYMBOL_LEFT "  BACK");
+  qrBack_.text(LV_SYMBOL_LEFT " BACK");
   qrBack_.label().font(&lv_font_montserrat_20);
   qrBack_.onClicked(backClicked, this);
 
@@ -1992,6 +2021,841 @@ void WasherView::buildPages() {
   lv_obj_align(pEngSub, LV_ALIGN_BOTTOM_MID, 0, -10);
 }
 
+void WasherView::buildDryerGroup() {
+  dryerGroup_ = lv_obj_create(select_.native());
+  lv_obj_set_size(dryerGroup_, 480, 258);
+  lv_obj_set_pos(dryerGroup_, 0, 60);
+  lv_obj_set_style_bg_opa(dryerGroup_, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(dryerGroup_, 0, 0);
+  lv_obj_set_style_pad_all(dryerGroup_, 0, 0);
+  lv_obj_clear_flag(dryerGroup_, LV_OBJ_FLAG_SCROLLABLE);
+
+  // Style 2: Split Upper Status & Control Card + Detached Giant 3D Tactile Push-Button at bottom
+  // Palette: Upper Cabinet = Crimson Red (0xFFF0F0 / 0xD32F2F), Lower Cabinet = Golden Yellow (0xFFFCE5 / 0xFFB300)
+  const char* cabTitles[2] = {"ຕູ້ອົບເທິງ", "ຕູ້ອົບລຸ່ມ"};
+  const uint32_t cardBgs[2]       = {0xFFF0F0, 0xFFFCE5};
+  const uint32_t cardBorders[2]   = {0xD32F2F, 0xFFB300};
+  const uint32_t badgeBgs[2]      = {0xD32F2F, 0xFFB300};
+  const uint32_t badgeTxtCols[2]  = {0xFFFFFF, 0x4A3500};
+  const uint32_t titleCols[2]     = {0xB71C1C, 0x8D4004};
+  const uint32_t stBoxBorders[2]  = {0xFFCDD2, 0xFFE082};
+  const uint32_t ringBgs[2]       = {0xFFEBEE, 0xFFF8E1};
+  const uint32_t btn3dShadows[2]  = {0x7F0000, 0x8D4004};
+  const uint32_t btnTopCols[2]    = {0xEF5350, 0xFFCA28};
+  const uint32_t btnBotCols[2]    = {0xD32F2F, 0xFFA000};
+  const uint32_t btnBorders[2]    = {0xFFCDD2, 0xFFECB3};
+  const uint32_t btnTitleCols[2]  = {0xFFFFFF, 0x3E2723};
+
+  for (uint8_t cab = 0; cab < 2; ++cab) {
+    const int xPos = (cab == 0) ? 8 : 248;
+
+    // 1. UPPER STATUS & CONTROL CARD (224 x 150 at y = 2)
+    lv_obj_t* card = lv_obj_create(dryerGroup_);
+    dryerCabCard_[cab] = card;
+    lv_obj_set_size(card, 224, 150);
+    lv_obj_set_pos(card, xPos, 2);
+    lv_obj_set_style_radius(card, 14, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(cardBgs[cab]), 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(card, 2, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(cardBorders[cab]), 0);
+    lv_obj_set_style_shadow_width(card, 10, 0);
+    lv_obj_set_style_shadow_opa(card, LV_OPA_20, 0);
+    lv_obj_set_style_shadow_color(card, lv_color_hex(0x0B2239), 0);
+    lv_obj_set_style_pad_all(card, 0, 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+
+    // Top Header Bar inside Card: [#No Badge] + [Title] + [Status Pill]
+    lv_obj_t* numBadge = lv_obj_create(card);
+    dryerNumBadge_[cab] = numBadge;
+    lv_obj_set_size(numBadge, 36, 24);
+    lv_obj_set_pos(numBadge, 6, 5);
+    lv_obj_set_style_radius(numBadge, 7, 0);
+    lv_obj_set_style_bg_color(numBadge, lv_color_hex(badgeBgs[cab]), 0);
+    lv_obj_set_style_bg_opa(numBadge, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(numBadge, 0, 0);
+    lv_obj_set_style_pad_all(numBadge, 0, 0);
+    lv_obj_clear_flag(numBadge, LV_OBJ_FLAG_SCROLLABLE);
+
+    dryerNumLabel_[cab] = lv_label_create(numBadge);
+    String initNo = "#" + ((settings_ && !settings_->dryerNo[cab].isEmpty()) ? settings_->dryerNo[cab] : String(cab + 1));
+    lv_label_set_text(dryerNumLabel_[cab], initNo.c_str());
+    lv_obj_set_style_text_font(dryerNumLabel_[cab], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dryerNumLabel_[cab], lv_color_hex(badgeTxtCols[cab]), 0);
+    lv_obj_center(dryerNumLabel_[cab]);
+
+    lv_obj_t* hdrLbl = lv_label_create(card);
+    dryerHeaderPill_[cab] = hdrLbl;
+    lv_label_set_text(hdrLbl, shapeLaoText(cabTitles[cab]).c_str());
+    lv_obj_set_style_text_font(hdrLbl, &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(hdrLbl, lv_color_hex(titleCols[cab]), 0);
+    lv_obj_set_pos(hdrLbl, 46, 6);
+
+    lv_obj_t* stPill = lv_obj_create(card);
+    lv_obj_set_size(stPill, 74, 24);
+    lv_obj_set_pos(stPill, 142, 5);
+    lv_obj_set_style_radius(stPill, 12, 0);
+    lv_obj_set_style_bg_color(stPill, lv_color_hex(0x2E7D32), 0);
+    lv_obj_set_style_bg_opa(stPill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(stPill, 0, 0);
+    lv_obj_set_style_pad_all(stPill, 0, 0);
+    lv_obj_clear_flag(stPill, LV_OBJ_FLAG_SCROLLABLE);
+
+    dryerStatusBadge_[cab] = lv_label_create(stPill);
+    lv_label_set_text(dryerStatusBadge_[cab], shapeLaoText("ພ້ອມອົບ").c_str());
+    lv_obj_set_style_text_font(dryerStatusBadge_[cab], &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(dryerStatusBadge_[cab], lv_color_hex(0xFFFFFF), 0);
+    lv_obj_center(dryerStatusBadge_[cab]);
+
+    // Middle White Readout Box with Left Circular Ring + Right Timer/Price
+    lv_obj_t* stBox = lv_obj_create(card);
+    dryerStatusBox_[cab] = stBox;
+    lv_obj_set_size(stBox, 210, 62);
+    lv_obj_set_pos(stBox, 5, 33);
+    lv_obj_set_style_radius(stBox, 10, 0);
+    lv_obj_set_style_bg_color(stBox, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(stBox, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(stBox, 2, 0);
+    lv_obj_set_style_border_color(stBox, lv_color_hex(stBoxBorders[cab]), 0);
+    lv_obj_set_style_pad_all(stBox, 0, 0);
+    lv_obj_clear_flag(stBox, LV_OBJ_FLAG_SCROLLABLE);
+
+    lv_obj_t* ring = lv_obj_create(stBox);
+    dryerIconRing_[cab] = ring;
+    lv_obj_set_size(ring, 46, 46);
+    lv_obj_set_pos(ring, 6, 6);
+    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(ring, lv_color_hex(ringBgs[cab]), 0);
+    lv_obj_set_style_bg_opa(ring, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(ring, 3, 0);
+    lv_obj_set_style_border_color(ring, lv_color_hex(cardBorders[cab]), 0);
+    lv_obj_set_style_pad_all(ring, 0, 0);
+    lv_obj_clear_flag(ring, LV_OBJ_FLAG_SCROLLABLE);
+
+    dryerIconLabel_[cab] = lv_label_create(ring);
+    lv_label_set_text(dryerIconLabel_[cab], "28m");
+    lv_obj_set_style_text_font(dryerIconLabel_[cab], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dryerIconLabel_[cab], lv_color_hex(titleCols[cab]), 0);
+    lv_obj_center(dryerIconLabel_[cab]);
+
+    dryerTimerLabel_[cab] = lv_label_create(stBox);
+    lv_label_set_text(dryerTimerLabel_[cab], "30,000");
+    lv_obj_set_style_text_font(dryerTimerLabel_[cab], &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(dryerTimerLabel_[cab], lv_color_hex(titleCols[cab]), 0);
+    lv_obj_set_width(dryerTimerLabel_[cab], 146);
+    lv_obj_set_style_text_align(dryerTimerLabel_[cab], LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(dryerTimerLabel_[cab], 56, 2);
+
+    dryerSubInfoLabel_[cab] = lv_label_create(stBox);
+    lv_label_set_text(dryerSubInfoLabel_[cab], shapeLaoText("ກີບ (ອົບ 28 ນາທີ)").c_str());
+    lv_obj_set_style_text_font(dryerSubInfoLabel_[cab], &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(dryerSubInfoLabel_[cab], lv_color_hex(0x64748B), 0);
+    lv_obj_set_width(dryerSubInfoLabel_[cab], 146);
+    lv_obj_set_style_text_align(dryerSubInfoLabel_[cab], LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(dryerSubInfoLabel_[cab], 56, 33);
+
+    // Bottom Strip inside Upper Card: either Ready/Cooldown Strip OR Stepper [-][xN][+]
+    lv_obj_t* rStrip = lv_obj_create(card);
+    dryerReadyStrip_[cab] = rStrip;
+    lv_obj_set_size(rStrip, 210, 42);
+    lv_obj_set_pos(rStrip, 5, 100);
+    lv_obj_set_style_radius(rStrip, 9, 0);
+    lv_obj_set_style_bg_color(rStrip, lv_color_hex(0xE8F5E9), 0);
+    lv_obj_set_style_bg_opa(rStrip, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(rStrip, 1, 0);
+    lv_obj_set_style_border_color(rStrip, lv_color_hex(0x81C784), 0);
+    lv_obj_set_style_pad_all(rStrip, 0, 0);
+    lv_obj_clear_flag(rStrip, LV_OBJ_FLAG_SCROLLABLE);
+
+    dryerReadyLabel_[cab] = lv_label_create(rStrip);
+    lv_label_set_text(dryerReadyLabel_[cab], shapeLaoText("ກົດປຸ່ມດ້ານລຸ່ມເພື່ອເລີ່ມອົບ").c_str());
+    lv_obj_set_style_text_font(dryerReadyLabel_[cab], &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(dryerReadyLabel_[cab], lv_color_hex(0x1B5E20), 0);
+    lv_obj_center(dryerReadyLabel_[cab]);
+
+    // Multiplier Stepper Row (shown when running & > 240s remaining)
+    lv_obj_t* mRow = lv_obj_create(card);
+    dryerMultRow_[cab] = mRow;
+    lv_obj_set_size(mRow, 210, 42);
+    lv_obj_set_pos(mRow, 5, 100);
+    lv_obj_set_style_bg_opa(mRow, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(mRow, 0, 0);
+    lv_obj_set_style_pad_all(mRow, 0, 0);
+    lv_obj_clear_flag(mRow, LV_OBJ_FLAG_SCROLLABLE);
+
+    dryerMultMinusBtn_[cab] = lv_btn_create(mRow);
+    lv_obj_set_size(dryerMultMinusBtn_[cab], 46, 38);
+    lv_obj_set_pos(dryerMultMinusBtn_[cab], 0, 2);
+    lv_obj_set_style_radius(dryerMultMinusBtn_[cab], 8, 0);
+    lv_obj_set_style_bg_color(dryerMultMinusBtn_[cab], lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_width(dryerMultMinusBtn_[cab], 2, 0);
+    lv_obj_set_style_border_color(dryerMultMinusBtn_[cab], lv_color_hex(cardBorders[cab]), 0);
+    lv_obj_add_event_cb(dryerMultMinusBtn_[cab], dryerMultMinusEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(cab)));
+    lv_obj_t* mMinusLbl = lv_label_create(dryerMultMinusBtn_[cab]);
+    lv_label_set_text(mMinusLbl, LV_SYMBOL_MINUS);
+    lv_obj_set_style_text_font(mMinusLbl, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(mMinusLbl, lv_color_hex(titleCols[cab]), 0);
+    lv_obj_center(mMinusLbl);
+
+    lv_obj_t* mBox = lv_obj_create(mRow);
+    lv_obj_set_size(mBox, 110, 38);
+    lv_obj_set_pos(mBox, 50, 2);
+    lv_obj_set_style_radius(mBox, 8, 0);
+    lv_obj_set_style_bg_color(mBox, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_width(mBox, 2, 0);
+    lv_obj_set_style_border_color(mBox, lv_color_hex(cardBorders[cab]), 0);
+    lv_obj_set_style_pad_all(mBox, 0, 0);
+    lv_obj_clear_flag(mBox, LV_OBJ_FLAG_SCROLLABLE);
+
+    dryerMultLabel_[cab] = lv_label_create(mBox);
+    lv_label_set_text(dryerMultLabel_[cab], "x1 (+5m)");
+    lv_obj_set_style_text_font(dryerMultLabel_[cab], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dryerMultLabel_[cab], lv_color_hex(titleCols[cab]), 0);
+    lv_obj_center(dryerMultLabel_[cab]);
+
+    dryerMultPlusBtn_[cab] = lv_btn_create(mRow);
+    lv_obj_set_size(dryerMultPlusBtn_[cab], 46, 38);
+    lv_obj_set_pos(dryerMultPlusBtn_[cab], 164, 2);
+    lv_obj_set_style_radius(dryerMultPlusBtn_[cab], 8, 0);
+    lv_obj_set_style_bg_color(dryerMultPlusBtn_[cab], lv_color_hex(cardBorders[cab]), 0);
+    lv_obj_add_event_cb(dryerMultPlusBtn_[cab], dryerMultPlusEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(cab)));
+    lv_obj_t* mPlusLbl = lv_label_create(dryerMultPlusBtn_[cab]);
+    lv_label_set_text(mPlusLbl, LV_SYMBOL_PLUS);
+    lv_obj_set_style_text_font(mPlusLbl, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(mPlusLbl, lv_color_hex(badgeTxtCols[cab]), 0);
+    lv_obj_center(mPlusLbl);
+
+    lv_obj_add_flag(mRow, LV_OBJ_FLAG_HIDDEN);
+
+    // 2. DETACHED GIANT 3D TACTILE PUSH-BUTTON AT BOTTOM (224 x 94 at y = 158)
+    lv_obj_t* actShadow = lv_obj_create(dryerGroup_);
+    dryerActionShadow_[cab] = actShadow;
+    lv_obj_set_size(actShadow, 224, 92);
+    lv_obj_set_pos(actShadow, xPos, 163);
+    lv_obj_set_style_radius(actShadow, 16, 0);
+    lv_obj_set_style_bg_color(actShadow, lv_color_hex(btn3dShadows[cab]), 0);
+    lv_obj_set_style_bg_opa(actShadow, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(actShadow, 0, 0);
+    lv_obj_clear_flag(actShadow, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(actShadow, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t* actBtn = lv_btn_create(dryerGroup_);
+    dryerActionBtn_[cab] = actBtn;
+    lv_obj_set_size(actBtn, 224, 92);
+    lv_obj_set_pos(actBtn, xPos, 157);
+    lv_obj_set_style_radius(actBtn, 16, 0);
+    lv_obj_set_style_bg_color(actBtn, lv_color_hex(btnTopCols[cab]), 0);
+    lv_obj_set_style_bg_grad_color(actBtn, lv_color_hex(btnBotCols[cab]), 0);
+    lv_obj_set_style_bg_grad_dir(actBtn, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_opa(actBtn, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(actBtn, 2, 0);
+    lv_obj_set_style_border_color(actBtn, lv_color_hex(btnBorders[cab]), 0);
+    lv_obj_set_style_pad_all(actBtn, 0, 0);
+    lv_obj_set_style_translate_y(actBtn, 5, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(actBtn, dryerActionEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(cab)));
+
+    dryerActionTitle_[cab] = lv_label_create(actBtn);
+    lv_label_set_text(dryerActionTitle_[cab], shapeLaoText(cab == 0 ? "ກົດເລີ່ມອົບ ຕູ້ເທິງ #1" : "ກົດເລີ່ມອົບ ຕູ້ລຸ່ມ #2").c_str());
+    lv_obj_set_style_text_font(dryerActionTitle_[cab], &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(dryerActionTitle_[cab], lv_color_hex(btnTitleCols[cab]), 0);
+    lv_obj_align(dryerActionTitle_[cab], LV_ALIGN_TOP_MID, 0, 6);
+
+    // Crisp White Inner Price & Pay Ribbon inside the 3D Button
+    lv_obj_t* pPill = lv_obj_create(actBtn);
+    lv_obj_set_size(pPill, 208, 42);
+    lv_obj_align(pPill, LV_ALIGN_BOTTOM_MID, 0, -7);
+    lv_obj_set_style_radius(pPill, 10, 0);
+    lv_obj_set_style_bg_color(pPill, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(pPill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pPill, 0, 0);
+    lv_obj_set_style_pad_all(pPill, 0, 0);
+    lv_obj_clear_flag(pPill, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(pPill, LV_OBJ_FLAG_CLICKABLE);
+
+    dryerActionPrice_[cab] = lv_label_create(pPill);
+    lv_label_set_text(dryerActionPrice_[cab], "30,000 LAK");
+    lv_obj_set_style_text_font(dryerActionPrice_[cab], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dryerActionPrice_[cab], lv_color_hex(titleCols[cab]), 0);
+    lv_obj_align(dryerActionPrice_[cab], LV_ALIGN_LEFT_MID, 10, 0);
+
+    lv_obj_t* payBadge = lv_obj_create(pPill);
+    dryerActionPayBadge_[cab] = payBadge;
+    lv_obj_set_size(payBadge, 86, 30);
+    lv_obj_align(payBadge, LV_ALIGN_RIGHT_MID, -6, 0);
+    lv_obj_set_style_radius(payBadge, 7, 0);
+    lv_obj_set_style_bg_color(payBadge, lv_color_hex(cardBorders[cab]), 0);
+    lv_obj_set_style_bg_opa(payBadge, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(payBadge, 0, 0);
+    lv_obj_set_style_pad_all(payBadge, 0, 0);
+    lv_obj_clear_flag(payBadge, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(payBadge, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t* payLbl = lv_label_create(payBadge);
+    lv_label_set_text(payLbl, shapeLaoText("ຈ່າຍເງິນ").c_str());
+    lv_obj_set_style_text_font(payLbl, &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(payLbl, lv_color_hex(badgeTxtCols[cab]), 0);
+    lv_obj_center(payLbl);
+
+    refreshDryerCabinetUi(cab, true);
+  }
+}
+
+void WasherView::buildVendingGroup() {
+  vendingGroup_ = lv_obj_create(select_.native());
+  lv_obj_set_size(vendingGroup_, 480, 258);
+  lv_obj_set_pos(vendingGroup_, 0, 60);
+  lv_obj_set_style_bg_opa(vendingGroup_, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(vendingGroup_, 0, 0);
+  lv_obj_set_style_pad_all(vendingGroup_, 0, 0);
+  lv_obj_clear_flag(vendingGroup_, LV_OBJ_FLAG_SCROLLABLE);
+
+  // =====================================================================
+  // LEFT COLUMN (x = 8, w = 224): Hero Amount Card + [- ຫຼຸດ] / [+ ເພີ່ມ]
+  // (Matches 4.3" Vending Layout in ui_ScreenAmount.c)
+  // =====================================================================
+  vendingCard_ = lv_obj_create(vendingGroup_);
+  lv_obj_set_size(vendingCard_, 224, 134);
+  lv_obj_set_pos(vendingCard_, 8, 2);
+  lv_obj_set_style_radius(vendingCard_, 14, 0);
+  lv_obj_set_style_bg_color(vendingCard_, lv_color_hex(0x102242), 0);
+  lv_obj_set_style_bg_grad_color(vendingCard_, lv_color_hex(0x081224), 0);
+  lv_obj_set_style_bg_grad_dir(vendingCard_, LV_GRAD_DIR_VER, 0);
+  lv_obj_set_style_bg_opa(vendingCard_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(vendingCard_, 2, 0);
+  lv_obj_set_style_border_color(vendingCard_, lv_color_hex(0x38BDF8), 0);
+  lv_obj_set_style_pad_all(vendingCard_, 0, 0);
+  lv_obj_clear_flag(vendingCard_, LV_OBJ_FLAG_SCROLLABLE);
+
+  // Top-left subtitle inside Hero Card
+  lv_obj_t* amtTitle = lv_label_create(vendingCard_);
+  lv_label_set_text(amtTitle, shapeLaoText("ຍອດເງິນຊຳລະ").c_str());
+  lv_obj_set_style_text_font(amtTitle, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(amtTitle, lv_color_hex(0x93C5FD), 0);
+  lv_obj_align(amtTitle, LV_ALIGN_TOP_LEFT, 8, 6);
+
+  // Top-right Reset button ("ຣີເຊັດ")
+  lv_obj_t* btnReset = lv_btn_create(vendingCard_);
+  lv_obj_set_size(btnReset, 64, 26);
+  lv_obj_align(btnReset, LV_ALIGN_TOP_RIGHT, -6, 6);
+  lv_obj_set_style_radius(btnReset, 7, 0);
+  lv_obj_set_style_bg_color(btnReset, lv_color_hex(0x291D14), 0);
+  lv_obj_set_style_bg_grad_color(btnReset, lv_color_hex(0x17100B), 0);
+  lv_obj_set_style_bg_grad_dir(btnReset, LV_GRAD_DIR_VER, 0);
+  lv_obj_set_style_bg_color(btnReset, lv_color_hex(0xD97706), LV_STATE_PRESSED);
+  lv_obj_set_style_border_width(btnReset, 1, 0);
+  lv_obj_set_style_border_color(btnReset, lv_color_hex(0xF59E0B), 0);
+  lv_obj_set_style_pad_all(btnReset, 0, 0);
+  lv_obj_add_event_cb(btnReset, vendingResetEvent, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_t* rstLbl = lv_label_create(btnReset);
+  lv_label_set_text(rstLbl, shapeLaoText("ຣີເຊັດ").c_str());
+  lv_obj_set_style_text_font(rstLbl, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(rstLbl, lv_color_hex(0xFDE68A), 0);
+  lv_obj_center(rstLbl);
+
+  // Inner recessed dark display well for numeric amount
+  vendingAmountBox_ = lv_obj_create(vendingCard_);
+  lv_obj_set_size(vendingAmountBox_, 208, 86);
+  lv_obj_set_pos(vendingAmountBox_, 6, 38);
+  lv_obj_set_style_radius(vendingAmountBox_, 10, 0);
+  lv_obj_set_style_bg_color(vendingAmountBox_, lv_color_hex(0x050A14), 0);
+  lv_obj_set_style_bg_grad_color(vendingAmountBox_, lv_color_hex(0x070E1C), 0);
+  lv_obj_set_style_bg_grad_dir(vendingAmountBox_, LV_GRAD_DIR_VER, 0);
+  lv_obj_set_style_bg_opa(vendingAmountBox_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(vendingAmountBox_, 2, 0);
+  lv_obj_set_style_border_color(vendingAmountBox_, lv_color_hex(0x1E3A6D), 0);
+  lv_obj_set_style_pad_all(vendingAmountBox_, 0, 0);
+  lv_obj_clear_flag(vendingAmountBox_, LV_OBJ_FLAG_SCROLLABLE);
+
+  vendingAmountLabel_ = lv_label_create(vendingAmountBox_);
+  lv_label_set_text(vendingAmountLabel_, "10,000");
+  lv_obj_set_style_text_font(vendingAmountLabel_, &lv_font_montserrat_28, 0);
+  lv_obj_set_style_text_color(vendingAmountLabel_, lv_color_hex(0xFACC15), 0);
+  lv_obj_align(vendingAmountLabel_, LV_ALIGN_CENTER, 0, -10);
+
+  lv_obj_t* unitLbl = lv_label_create(vendingAmountBox_);
+  lv_label_set_text(unitLbl, shapeLaoText("ກີບ (LAK)").c_str());
+  lv_obj_set_style_text_font(unitLbl, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(unitLbl, lv_color_hex(0x38BDF8), 0);
+  lv_obj_align(unitLbl, LV_ALIGN_BOTTOM_MID, 0, -3);
+
+  // Stepper Pair Below Hero Card: [- ຫຼຸດ] (left) and [+ ເພີ່ມ] (right)
+  vendingMinusBtn_ = lv_btn_create(vendingGroup_);
+  lv_obj_set_size(vendingMinusBtn_, 108, 54);
+  lv_obj_set_pos(vendingMinusBtn_, 8, 142);
+  lv_obj_set_style_radius(vendingMinusBtn_, 12, 0);
+  lv_obj_set_style_bg_color(vendingMinusBtn_, lv_color_hex(0xBE123C), 0);
+  lv_obj_set_style_bg_grad_color(vendingMinusBtn_, lv_color_hex(0x881337), 0);
+  lv_obj_set_style_bg_grad_dir(vendingMinusBtn_, LV_GRAD_DIR_VER, 0);
+  lv_obj_set_style_bg_color(vendingMinusBtn_, lv_color_hex(0xE11D48), LV_STATE_PRESSED);
+  lv_obj_set_style_border_width(vendingMinusBtn_, 2, 0);
+  lv_obj_set_style_border_color(vendingMinusBtn_, lv_color_hex(0xFB7185), 0);
+  lv_obj_set_style_pad_all(vendingMinusBtn_, 0, 0);
+  lv_obj_add_event_cb(vendingMinusBtn_, vendingStepEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
+
+  lv_obj_t* mBadge = lv_obj_create(vendingMinusBtn_);
+  lv_obj_set_size(mBadge, 28, 28);
+  lv_obj_align(mBadge, LV_ALIGN_LEFT_MID, 8, 0);
+  lv_obj_set_style_radius(mBadge, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(mBadge, lv_color_hex(0x881337), 0);
+  lv_obj_set_style_border_width(mBadge, 1, 0);
+  lv_obj_set_style_border_color(mBadge, lv_color_hex(0xFDA4AF), 0);
+  lv_obj_clear_flag(mBadge, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_t* vMinIcon = lv_label_create(mBadge);
+  lv_label_set_text(vMinIcon, LV_SYMBOL_MINUS);
+  lv_obj_set_style_text_font(vMinIcon, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(vMinIcon, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(vMinIcon);
+
+  lv_obj_t* vMinTxt = lv_label_create(vendingMinusBtn_);
+  lv_label_set_text(vMinTxt, shapeLaoText("ຫຼຸດ").c_str());
+  lv_obj_set_style_text_font(vMinTxt, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(vMinTxt, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(vMinTxt, LV_ALIGN_LEFT_MID, 44, 0);
+
+  vendingPlusBtn_ = lv_btn_create(vendingGroup_);
+  lv_obj_set_size(vendingPlusBtn_, 108, 54);
+  lv_obj_set_pos(vendingPlusBtn_, 124, 142);
+  lv_obj_set_style_radius(vendingPlusBtn_, 12, 0);
+  lv_obj_set_style_bg_color(vendingPlusBtn_, lv_color_hex(0x059669), 0);
+  lv_obj_set_style_bg_grad_color(vendingPlusBtn_, lv_color_hex(0x065F46), 0);
+  lv_obj_set_style_bg_grad_dir(vendingPlusBtn_, LV_GRAD_DIR_VER, 0);
+  lv_obj_set_style_bg_color(vendingPlusBtn_, lv_color_hex(0x10B981), LV_STATE_PRESSED);
+  lv_obj_set_style_border_width(vendingPlusBtn_, 2, 0);
+  lv_obj_set_style_border_color(vendingPlusBtn_, lv_color_hex(0x34D399), 0);
+  lv_obj_set_style_pad_all(vendingPlusBtn_, 0, 0);
+  lv_obj_add_event_cb(vendingPlusBtn_, vendingStepEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(+1)));
+
+  lv_obj_t* pBadge = lv_obj_create(vendingPlusBtn_);
+  lv_obj_set_size(pBadge, 28, 28);
+  lv_obj_align(pBadge, LV_ALIGN_LEFT_MID, 8, 0);
+  lv_obj_set_style_radius(pBadge, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(pBadge, lv_color_hex(0x064E3B), 0);
+  lv_obj_set_style_border_width(pBadge, 1, 0);
+  lv_obj_set_style_border_color(pBadge, lv_color_hex(0x6EE7B7), 0);
+  lv_obj_clear_flag(pBadge, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_t* vPlusIcon = lv_label_create(pBadge);
+  lv_label_set_text(vPlusIcon, LV_SYMBOL_PLUS);
+  lv_obj_set_style_text_font(vPlusIcon, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(vPlusIcon, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(vPlusIcon);
+
+  lv_obj_t* vPlusTxt = lv_label_create(vendingPlusBtn_);
+  lv_label_set_text(vPlusTxt, shapeLaoText("ເພີ່ມ").c_str());
+  lv_obj_set_style_text_font(vPlusTxt, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(vPlusTxt, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(vPlusTxt, LV_ALIGN_LEFT_MID, 44, 0);
+
+  // =====================================================================
+  // RIGHT COLUMN (x = 240, w = 232): 2x3 Grid of 6 Quick-Select Buttons
+  // =====================================================================
+  const char* presetTexts[6] = {"1,000", "2,000", "3,000", "5,000", "10,000", "20,000"};
+  for (uint8_t i = 0; i < 6; ++i) {
+    const int col = i % 2;
+    const int row = i / 2;
+    const int gx = 240 + col * 120;
+    const int gy = 2 + row * 66;
+
+    lv_obj_t* qb = lv_btn_create(vendingGroup_);
+    vendingPresetBtns_[i] = qb;
+    lv_obj_set_size(qb, 112, 62);
+    lv_obj_set_pos(qb, gx, gy);
+    lv_obj_set_style_radius(qb, 12, 0);
+    lv_obj_set_style_bg_color(qb, lv_color_hex(0x162642), 0);
+    lv_obj_set_style_bg_grad_color(qb, lv_color_hex(0x0D1729), 0);
+    lv_obj_set_style_bg_grad_dir(qb, LV_GRAD_DIR_VER, 0);
+    lv_obj_set_style_bg_color(qb, lv_color_hex(0x0284C7), LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(qb, 2, 0);
+    lv_obj_set_style_border_color(qb, lv_color_hex(0x2B4C7E), 0);
+    lv_obj_set_style_border_color(qb, lv_color_hex(0x7DD3FC), LV_STATE_PRESSED);
+    lv_obj_set_style_pad_all(qb, 0, 0);
+    lv_obj_add_event_cb(qb, vendingPresetEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
+
+    // Top cyan accent bar
+    lv_obj_t* qAcc = lv_obj_create(qb);
+    lv_obj_set_size(qAcc, 48, 3);
+    lv_obj_align(qAcc, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_style_radius(qAcc, 2, 0);
+    lv_obj_set_style_bg_color(qAcc, lv_color_hex(0x38BDF8), 0);
+    lv_obj_set_style_border_width(qAcc, 0, 0);
+    lv_obj_clear_flag(qAcc, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t* pLbl = lv_label_create(qb);
+    vendingPresetLabels_[i] = pLbl;
+    lv_label_set_text(pLbl, presetTexts[i]);
+    lv_obj_set_style_text_font(pLbl, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(pLbl, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_align(pLbl, LV_ALIGN_CENTER, 0, -9);
+
+    lv_obj_t* uLbl = lv_label_create(qb);
+    lv_label_set_text(uLbl, shapeLaoText("ກີບ").c_str());
+    lv_obj_set_style_text_font(uLbl, &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(uLbl, lv_color_hex(0x7DD3FC), 0);
+    lv_obj_align(uLbl, LV_ALIGN_BOTTOM_MID, 0, -2);
+  }
+
+  // =====================================================================
+  // BOTTOM FULL-WIDTH CONFIRM QR BUTTON (464 x 50 at x = 8, y = 204)
+  // =====================================================================
+  vendingConfirmBtn_ = lv_btn_create(vendingGroup_);
+  lv_obj_set_size(vendingConfirmBtn_, 464, 50);
+  lv_obj_set_pos(vendingConfirmBtn_, 8, 204);
+  lv_obj_set_style_radius(vendingConfirmBtn_, 14, 0);
+  lv_obj_set_style_bg_color(vendingConfirmBtn_, lv_color_hex(0x10B981), 0);
+  lv_obj_set_style_bg_grad_color(vendingConfirmBtn_, lv_color_hex(0x047857), 0);
+  lv_obj_set_style_bg_grad_dir(vendingConfirmBtn_, LV_GRAD_DIR_VER, 0);
+  lv_obj_set_style_bg_color(vendingConfirmBtn_, lv_color_hex(0x059669), LV_STATE_PRESSED);
+  lv_obj_set_style_border_width(vendingConfirmBtn_, 2, 0);
+  lv_obj_set_style_border_color(vendingConfirmBtn_, lv_color_hex(0x6EE7B7), 0);
+  lv_obj_set_style_pad_all(vendingConfirmBtn_, 0, 0);
+  lv_obj_add_event_cb(vendingConfirmBtn_, vendingConfirmEvent, LV_EVENT_CLICKED, nullptr);
+
+  lv_obj_t* okBadge = lv_obj_create(vendingConfirmBtn_);
+  lv_obj_set_size(okBadge, 34, 34);
+  lv_obj_align(okBadge, LV_ALIGN_LEFT_MID, 14, 0);
+  lv_obj_set_style_radius(okBadge, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(okBadge, lv_color_hex(0x064E3B), 0);
+  lv_obj_set_style_border_width(okBadge, 2, 0);
+  lv_obj_set_style_border_color(okBadge, lv_color_hex(0x6EE7B7), 0);
+  lv_obj_clear_flag(okBadge, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  lv_obj_t* okIcon = lv_label_create(okBadge);
+  lv_label_set_text(okIcon, LV_SYMBOL_OK);
+  lv_obj_set_style_text_font(okIcon, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(okIcon, lv_color_hex(0xA7F3D0), 0);
+  lv_obj_center(okIcon);
+
+  lv_obj_t* cLao = lv_label_create(vendingConfirmBtn_);
+  lv_label_set_text(cLao, shapeLaoText("ຢືນຢັນສ້າງ QR Code").c_str());
+  lv_obj_set_style_text_font(cLao, &notosanslao_shaped_25, 0);
+  lv_obj_set_style_text_color(cLao, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(cLao, LV_ALIGN_CENTER, 16, 0);
+
+  refreshVendingUi();
+}
+
+void WasherView::refreshSelectModeLayout() {
+  const bool isWasher = (deviceMode_ == MODE_WASHER);
+  const bool isDryer = (deviceMode_ == MODE_DRYER);
+  const bool isVending = (deviceMode_ == MODE_VENDING);
+
+  for (uint8_t i = 0; i < 3; ++i) {
+    optionButtons_[i].hidden(!isWasher);
+    if (priceCards_[i]) {
+      if (isWasher) lv_obj_clear_flag(priceCards_[i], LV_OBJ_FLAG_HIDDEN);
+      else lv_obj_add_flag(priceCards_[i], LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+  if (dryerGroup_) {
+    if (isDryer) lv_obj_clear_flag(dryerGroup_, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(dryerGroup_, LV_OBJ_FLAG_HIDDEN);
+  }
+  if (vendingGroup_) {
+    if (isVending) lv_obj_clear_flag(vendingGroup_, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(vendingGroup_, LV_OBJ_FLAG_HIDDEN);
+  }
+
+  if (isDryer) {
+    const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
+    const String d2 = (settings_ && !settings_->dryerNo[1].isEmpty()) ? settings_->dryerNo[1] : "2";
+    const String hdrLao = "ຕູ້ອົບຄູ່ (ເລືອກຕູ້ເທິງ #" + d1 + " ຫຼື ຕູ້ລຸ່ມ #" + d2 + ")";
+    const String hdrEng = "Upper #" + d1 + " (Red)  |  Lower #" + d2 + " (Yellow)";
+    selectTitle_.text(hdrLao.c_str());
+    selectSubTitle_.text(hdrEng.c_str());
+    refreshDryerCabinetUi(0, true);
+    refreshDryerCabinetUi(1, true);
+  } else if (isVending) {
+    selectTitle_.text("ກະລຸນາເລືອກຈຳນວນເງິນທີ່ຕ້ອງການ");
+    selectSubTitle_.text("Select amount or adjust with + / -");
+    refreshVendingUi();
+  } else {
+    selectTitle_.text("ເລືອກຈ່າຍເງິນຕາມອຸນຫະພູມທີ່ເລືອກ");
+    selectSubTitle_.text("Choose payment by temperature");
+  }
+}
+
+void WasherView::refreshDryerNumbers() {
+  if (deviceMode_ == MODE_DRYER) {
+    refreshSelectModeLayout();
+  } else {
+    refreshDryerCabinetUi(0, true);
+    refreshDryerCabinetUi(1, true);
+  }
+}
+
+void WasherView::refreshDryerCabinetUi(uint8_t cabIdx, bool forceFull) {
+  if (cabIdx > 1 || !dryerCabCard_[cabIdx]) return;
+  const uint32_t rem = dryerRemSec_[cabIdx];
+  const uint8_t state = (rem == 0) ? 0 : (rem <= 240 ? 2 : 1);
+  const uint32_t startPrice = prices_[cabIdx] > 0 ? prices_[cabIdx] : 30000;
+  const uint32_t extBasePrice = prices_[cabIdx + 2] > 0 ? prices_[cabIdx + 2] : 5000;
+  const uint16_t startMins = (settings_ && settings_->dryerDurationMinutes[cabIdx] > 0) ? settings_->dryerDurationMinutes[cabIdx] : 28;
+  const uint16_t extMins = (settings_ && settings_->dryerDurationMinutes[cabIdx + 2] > 0) ? settings_->dryerDurationMinutes[cabIdx + 2] : 5;
+  const String dNo = (settings_ && !settings_->dryerNo[cabIdx].isEmpty()) ? settings_->dryerNo[cabIdx] : String(cabIdx + 1);
+
+  const uint32_t primaryCol = (cabIdx == 0) ? 0xD32F2F : 0xFFB300;
+  const uint32_t btnTopCol  = (cabIdx == 0) ? 0xEF5350 : 0xFFCA28;
+  const uint32_t btnBotCol  = (cabIdx == 0) ? 0xD32F2F : 0xFFA000;
+  const uint32_t btnBrdCol  = (cabIdx == 0) ? 0xFFCDD2 : 0xFFECB3;
+  const uint32_t btnShdCol  = (cabIdx == 0) ? 0x7F0000 : 0x8D4004;
+  const uint32_t btnTxtCol  = (cabIdx == 0) ? 0xFFFFFF : 0x3E2723;
+  const uint32_t titleCol   = (cabIdx == 0) ? 0xB71C1C : 0x8D4004;
+
+  if (dryerNumLabel_[cabIdx]) {
+    String numTxt = "#" + dNo;
+    lv_label_set_text(dryerNumLabel_[cabIdx], numTxt.c_str());
+  }
+
+  if (forceFull || dryerLastState_[cabIdx] != state) {
+    dryerLastState_[cabIdx] = state;
+    lv_obj_t* stPill = dryerStatusBadge_[cabIdx] ? lv_obj_get_parent(dryerStatusBadge_[cabIdx]) : nullptr;
+
+    if (state == 0) {
+      dryerMult_[cabIdx] = 1;
+      lv_obj_set_style_border_color(dryerCabCard_[cabIdx], lv_color_hex(primaryCol), 0);
+      if (stPill) lv_obj_set_style_bg_color(stPill, lv_color_hex(0x2E7D32), 0);
+      lv_label_set_text(dryerStatusBadge_[cabIdx], shapeLaoText("ພ້ອມອົບ").c_str());
+      lv_obj_set_style_text_color(dryerStatusBadge_[cabIdx], lv_color_hex(0xFFFFFF), 0);
+
+      if (dryerIconRing_[cabIdx]) lv_obj_set_style_border_color(dryerIconRing_[cabIdx], lv_color_hex(primaryCol), 0);
+      if (dryerIconLabel_[cabIdx]) {
+        String mStr = String(startMins) + "m";
+        lv_label_set_text(dryerIconLabel_[cabIdx], mStr.c_str());
+        lv_obj_set_style_text_color(dryerIconLabel_[cabIdx], lv_color_hex(titleCol), 0);
+      }
+      lv_obj_set_style_text_color(dryerTimerLabel_[cabIdx], lv_color_hex(titleCol), 0);
+      if (dryerSubInfoLabel_[cabIdx]) {
+        String info = "ກີບ (ອົບ " + String(startMins) + " ນາທີ)";
+        lv_label_set_text(dryerSubInfoLabel_[cabIdx], shapeLaoText(info.c_str()).c_str());
+        lv_obj_set_style_text_color(dryerSubInfoLabel_[cabIdx], lv_color_hex(0x64748B), 0);
+      }
+
+      if (dryerMultRow_[cabIdx]) lv_obj_add_flag(dryerMultRow_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      if (dryerReadyStrip_[cabIdx]) {
+        lv_obj_clear_flag(dryerReadyStrip_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(dryerReadyStrip_[cabIdx], lv_color_hex(0xE8F5E9), 0);
+        lv_obj_set_style_border_color(dryerReadyStrip_[cabIdx], lv_color_hex(0x81C784), 0);
+      }
+      if (dryerReadyLabel_[cabIdx]) {
+        lv_label_set_text(dryerReadyLabel_[cabIdx], shapeLaoText("ກົດປຸ່ມດ້ານລຸ່ມເພື່ອເລີ່ມອົບ").c_str());
+        lv_obj_set_style_text_color(dryerReadyLabel_[cabIdx], lv_color_hex(0x1B5E20), 0);
+      }
+
+      if (dryerActionShadow_[cabIdx]) lv_obj_set_style_bg_color(dryerActionShadow_[cabIdx], lv_color_hex(btnShdCol), 0);
+      lv_obj_set_style_bg_color(dryerActionBtn_[cabIdx], lv_color_hex(btnTopCol), 0);
+      lv_obj_set_style_bg_grad_color(dryerActionBtn_[cabIdx], lv_color_hex(btnBotCol), 0);
+      lv_obj_set_style_border_color(dryerActionBtn_[cabIdx], lv_color_hex(btnBrdCol), 0);
+      lv_obj_set_style_text_color(dryerActionTitle_[cabIdx], lv_color_hex(btnTxtCol), 0);
+      String btnLbl = (cabIdx == 0 ? "ກົດເລີ່ມອົບ ຕູ້ເທິງ #" : "ກົດເລີ່ມອົບ ຕູ້ລຸ່ມ #") + dNo;
+      lv_label_set_text(dryerActionTitle_[cabIdx], shapeLaoText(btnLbl.c_str()).c_str());
+      if (dryerActionPayBadge_[cabIdx]) lv_obj_clear_flag(dryerActionPayBadge_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+    } else if (state == 1) {
+      lv_obj_set_style_border_color(dryerCabCard_[cabIdx], lv_color_hex(primaryCol), 0);
+      if (stPill) lv_obj_set_style_bg_color(stPill, lv_color_hex(primaryCol), 0);
+      lv_label_set_text(dryerStatusBadge_[cabIdx], shapeLaoText("ກຳລັງອົບ").c_str());
+      lv_obj_set_style_text_color(dryerStatusBadge_[cabIdx], lv_color_hex(cabIdx == 0 ? 0xFFFFFF : 0x4A3500), 0);
+
+      if (dryerIconRing_[cabIdx]) lv_obj_set_style_border_color(dryerIconRing_[cabIdx], lv_color_hex(primaryCol), 0);
+      if (dryerIconLabel_[cabIdx]) {
+        lv_label_set_text(dryerIconLabel_[cabIdx], "HOT");
+        lv_obj_set_style_text_color(dryerIconLabel_[cabIdx], lv_color_hex(titleCol), 0);
+      }
+      lv_obj_set_style_text_color(dryerTimerLabel_[cabIdx], lv_color_hex(titleCol), 0);
+      if (dryerSubInfoLabel_[cabIdx]) {
+        lv_label_set_text(dryerSubInfoLabel_[cabIdx], shapeLaoText("ເວລາອົບທີ່ເຫຼືອ").c_str());
+        lv_obj_set_style_text_color(dryerSubInfoLabel_[cabIdx], lv_color_hex(titleCol), 0);
+      }
+
+      if (dryerReadyStrip_[cabIdx]) lv_obj_add_flag(dryerReadyStrip_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      if (dryerMultRow_[cabIdx]) lv_obj_clear_flag(dryerMultRow_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+
+      if (dryerActionShadow_[cabIdx]) lv_obj_set_style_bg_color(dryerActionShadow_[cabIdx], lv_color_hex(btnShdCol), 0);
+      lv_obj_set_style_bg_color(dryerActionBtn_[cabIdx], lv_color_hex(btnTopCol), 0);
+      lv_obj_set_style_bg_grad_color(dryerActionBtn_[cabIdx], lv_color_hex(btnBotCol), 0);
+      lv_obj_set_style_border_color(dryerActionBtn_[cabIdx], lv_color_hex(btnBrdCol), 0);
+      lv_obj_set_style_text_color(dryerActionTitle_[cabIdx], lv_color_hex(btnTxtCol), 0);
+      if (dryerActionPayBadge_[cabIdx]) lv_obj_clear_flag(dryerActionPayBadge_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_obj_set_style_border_color(dryerCabCard_[cabIdx], lv_color_hex(0x0284C7), 0);
+      if (stPill) lv_obj_set_style_bg_color(stPill, lv_color_hex(0x0284C7), 0);
+      lv_label_set_text(dryerStatusBadge_[cabIdx], shapeLaoText("ລົມເຢັນ").c_str());
+      lv_obj_set_style_text_color(dryerStatusBadge_[cabIdx], lv_color_hex(0xFFFFFF), 0);
+
+      if (dryerIconRing_[cabIdx]) lv_obj_set_style_border_color(dryerIconRing_[cabIdx], lv_color_hex(0x0284C7), 0);
+      if (dryerIconLabel_[cabIdx]) {
+        lv_label_set_text(dryerIconLabel_[cabIdx], "COOL");
+        lv_obj_set_style_text_color(dryerIconLabel_[cabIdx], lv_color_hex(0x0284C7), 0);
+      }
+      lv_obj_set_style_text_color(dryerTimerLabel_[cabIdx], lv_color_hex(0x0284C7), 0);
+      if (dryerSubInfoLabel_[cabIdx]) {
+        lv_label_set_text(dryerSubInfoLabel_[cabIdx], shapeLaoText("ລົມເຢັນ 4 ນາທີສຸດທ້າຍ").c_str());
+        lv_obj_set_style_text_color(dryerSubInfoLabel_[cabIdx], lv_color_hex(0x0284C7), 0);
+      }
+
+      if (dryerMultRow_[cabIdx]) lv_obj_add_flag(dryerMultRow_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      if (dryerReadyStrip_[cabIdx]) {
+        lv_obj_clear_flag(dryerReadyStrip_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(dryerReadyStrip_[cabIdx], lv_color_hex(0xE0F2FE), 0);
+        lv_obj_set_style_border_color(dryerReadyStrip_[cabIdx], lv_color_hex(0x7DD3FC), 0);
+      }
+      if (dryerReadyLabel_[cabIdx]) {
+        lv_label_set_text(dryerReadyLabel_[cabIdx], shapeLaoText("ງົດຮັບຊຳລະເງິນຕໍ່ເວລາ").c_str());
+        lv_obj_set_style_text_color(dryerReadyLabel_[cabIdx], lv_color_hex(0x0369A1), 0);
+      }
+
+      if (dryerActionShadow_[cabIdx]) lv_obj_set_style_bg_color(dryerActionShadow_[cabIdx], lv_color_hex(0x475569), 0);
+      lv_obj_set_style_bg_color(dryerActionBtn_[cabIdx], lv_color_hex(0x94A3B8), 0);
+      lv_obj_set_style_bg_grad_color(dryerActionBtn_[cabIdx], lv_color_hex(0x64748B), 0);
+      lv_obj_set_style_border_color(dryerActionBtn_[cabIdx], lv_color_hex(0xCBD5E1), 0);
+      lv_obj_set_style_text_color(dryerActionTitle_[cabIdx], lv_color_hex(0xFFFFFF), 0);
+      lv_label_set_text(dryerActionTitle_[cabIdx], shapeLaoText("ລໍຖ້າຈົບຮອບອົບ").c_str());
+      lv_label_set_text(dryerActionPrice_[cabIdx], "COOL-DOWN (4m)");
+      if (dryerActionPayBadge_[cabIdx]) lv_obj_add_flag(dryerActionPayBadge_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+
+  if (state == 0) {
+    String numOnly = numberFormat(startPrice);
+    String priceStr = numOnly + " LAK";
+    lv_label_set_text(dryerTimerLabel_[cabIdx], numOnly.c_str());
+    lv_label_set_text(dryerActionPrice_[cabIdx], priceStr.c_str());
+  } else {
+    char tbuf[16];
+    snprintf(tbuf, sizeof(tbuf), "%02lu:%02lu", static_cast<unsigned long>(rem / 60U), static_cast<unsigned long>(rem % 60U));
+    lv_label_set_text(dryerTimerLabel_[cabIdx], tbuf);
+    if (state == 1) {
+      uint8_t m = dryerMult_[cabIdx];
+      if (m < 1) m = 1;
+      if (m > 10) m = 10;
+      char mbuf[24];
+      snprintf(mbuf, sizeof(mbuf), "x%u (+%um)", static_cast<unsigned>(m), static_cast<unsigned>(m * extMins));
+      lv_label_set_text(dryerMultLabel_[cabIdx], mbuf);
+      String actTitle = "ກົດຕໍ່ເວລາ #" + dNo + " (x" + String(m) + ")";
+      lv_label_set_text(dryerActionTitle_[cabIdx], shapeLaoText(actTitle.c_str()).c_str());
+      String extPriceStr = numberFormat(extBasePrice * m) + " LAK";
+      lv_label_set_text(dryerActionPrice_[cabIdx], extPriceStr.c_str());
+    }
+  }
+}
+
+uint32_t WasherView::effectiveVendingStep() const {
+  const uint32_t lakP = (settings_ && settings_->lakPerPulse > 0) ? settings_->lakPerPulse : 5000;
+  uint32_t step = (settings_ && settings_->vendingStep > 0) ? settings_->vendingStep : lakP;
+  if (step < lakP) step = lakP;
+  if (lakP > 0 && (step % lakP) != 0) {
+    step = ((step + (lakP / 2)) / lakP) * lakP;
+    if (step < lakP) step = lakP;
+  }
+  return step > 0 ? step : 1000;
+}
+
+void WasherView::refreshVendingUi() {
+  const uint32_t step = effectiveVendingStep();
+  uint32_t minAmt = (settings_ && settings_->vendingMin > 0) ? settings_->vendingMin : step;
+  if (minAmt < step) minAmt = step;
+  if ((minAmt % step) != 0) minAmt = ((minAmt + step - 1) / step) * step;
+
+  uint32_t maxAmt = (settings_ && settings_->vendingMax > 0) ? settings_->vendingMax : 100000;
+  if (maxAmt < minAmt) maxAmt = minAmt;
+  if ((maxAmt % step) != 0) maxAmt = (maxAmt / step) * step;
+  if (maxAmt < minAmt) maxAmt = minAmt;
+
+  if (vendingAmount_ < minAmt) vendingAmount_ = minAmt;
+  if (vendingAmount_ > maxAmt) vendingAmount_ = maxAmt;
+  if (step > 0 && (vendingAmount_ % step) != 0) {
+    vendingAmount_ = ((vendingAmount_ + (step / 2)) / step) * step;
+    if (vendingAmount_ < minAmt) vendingAmount_ = minAmt;
+    if (vendingAmount_ > maxAmt) vendingAmount_ = maxAmt;
+  }
+  customAmount_ = vendingAmount_;
+
+  uint32_t maxSteps = (step > 0) ? (maxAmt / step) : 20U;
+  if (maxSteps < 1U) maxSteps = 1U;
+  uint32_t mults[6] = {1, 2, 3, 5, 10, 20};
+  if (maxSteps <= 6U) {
+    for (uint8_t i = 0; i < 6; ++i) mults[i] = i + 1U;
+  } else if (maxSteps < 20U) {
+    mults[0] = 1U;
+    mults[1] = 2U;
+    mults[2] = 3U;
+    mults[3] = (maxSteps >= 8U) ? 5U : 4U;
+    uint32_t mid = (mults[3] + maxSteps) / 2U;
+    if (mid <= mults[3]) mid = mults[3] + 1U;
+    if (mid >= maxSteps) mid = maxSteps - 1U;
+    mults[4] = mid;
+    mults[5] = maxSteps;
+  }
+
+  for (uint8_t i = 0; i < 6; ++i) {
+    const uint32_t val = step * mults[i];
+    vendingPresetVals_[i] = (val <= maxAmt) ? val : maxAmt;
+    const bool validBtn = (val <= maxAmt) && (i == 0 || val > step * mults[i - 1]);
+    if (vendingPresetBtns_[i]) {
+      if (validBtn) {
+        lv_obj_clear_flag(vendingPresetBtns_[i], LV_OBJ_FLAG_HIDDEN);
+        const bool isSelected = (vendingAmount_ == vendingPresetVals_[i]);
+        lv_obj_set_style_bg_color(vendingPresetBtns_[i], lv_color_hex(isSelected ? 0x0369A1 : 0x162642), 0);
+        lv_obj_set_style_bg_grad_color(vendingPresetBtns_[i], lv_color_hex(isSelected ? 0x075985 : 0x0D1729), 0);
+        lv_obj_set_style_border_color(vendingPresetBtns_[i], lv_color_hex(isSelected ? 0x38BDF8 : 0x2B4C7E), 0);
+      } else {
+        lv_obj_add_flag(vendingPresetBtns_[i], LV_OBJ_FLAG_HIDDEN);
+      }
+    }
+    if (vendingPresetLabels_[i]) {
+      String btnTxt = numberFormat(vendingPresetVals_[i]);
+      lv_label_set_text(vendingPresetLabels_[i], btnTxt.c_str());
+    }
+  }
+
+  if (!vendingAmountLabel_) return;
+  String amtStr = numberFormat(vendingAmount_);
+  lv_label_set_text(vendingAmountLabel_, amtStr.c_str());
+}
+
+void WasherView::setDeviceMode(uint8_t mode) {
+  if (mode > MODE_VENDING) mode = MODE_WASHER;
+  deviceMode_ = mode;
+  if (settings_) settings_->deviceMode = mode;
+  refreshSelectModeLayout();
+  updateModeSelectorUi();
+  updateOptionTabDisplay();
+}
+
+void WasherView::setDryerRemaining(uint8_t cabIdx, uint32_t seconds) {
+  if (cabIdx > 1) return;
+  dryerRemSec_[cabIdx] = seconds;
+  if (deviceMode_ == MODE_DRYER) {
+    refreshDryerCabinetUi(cabIdx, false);
+  }
+}
+
+void WasherView::setCustomAmount(uint32_t amount) {
+  customAmount_ = amount;
+  vendingAmount_ = amount;
+  refreshVendingUi();
+}
+
+void WasherView::setSuccessText(const char* text) {
+  if (text) successText_.text(text);
+}
+
+void WasherView::updateModeSelectorUi() {
+  for (uint8_t m = 0; m < 3; ++m) {
+    if (modeBtns_[m]) {
+      lv_obj_set_style_bg_color(modeBtns_[m], lv_color_hex(m == deviceMode_ ? 0x20A765 : 0x263746), 0);
+    }
+  }
+  if (modeLockLabel_) {
+    if (mqttConnected_) {
+      lv_label_set_text(modeLockLabel_, shapeLaoText("ສະຖານະ: ອອນໄລນ໌ (ກົດປ່ຽນໂໝດໄດ້ທັນທີ)").c_str());
+      lv_obj_set_style_text_color(modeLockLabel_, lv_color_hex(0x20A765), 0);
+    } else {
+      lv_label_set_text(modeLockLabel_, shapeLaoText("ສະຖານະ: ອອບໄລນ໌ (ຫ້າມປ່ຽນໂໝດ ຕ້ອງເຊື່ອມຕໍ່ເວັບກ່ອນ)").c_str());
+      lv_obj_set_style_text_color(modeLockLabel_, lv_color_hex(0xE85D55), 0);
+    }
+  }
+}
+
 void WasherView::buildSelectBankPage() {
   configurePage(selectBank_, 0xB8DCFA);
   lv_obj_set_style_bg_grad_color(selectBank_.native(), lv_color_hex(0xE2F1FD), LV_PART_MAIN);
@@ -2000,13 +2864,13 @@ void WasherView::buildSelectBankPage() {
   selectBankTitle_.parent(selectBank_);
   selectBankTitle_.font(&notosanslao_shaped_20);
   selectBankTitle_.textColor(0x0B2239);
-  selectBankTitle_.align(Align::TopLeft, 130, 8);
-  lv_obj_set_width(selectBankTitle_.native(), 340);
+  selectBankTitle_.align(Align::TopLeft, 108, 8);
+  lv_obj_set_width(selectBankTitle_.native(), 314);
   lv_obj_set_style_text_align(selectBankTitle_.native(), LV_TEXT_ALIGN_CENTER, 0);
 
   selectBankDivider_ = lv_obj_create(selectBank_.native());
-  lv_obj_set_size(selectBankDivider_, 340, 2);
-  lv_obj_set_pos(selectBankDivider_, 130, 58);
+  lv_obj_set_size(selectBankDivider_, 314, 2);
+  lv_obj_set_pos(selectBankDivider_, 108, 58);
   lv_obj_set_style_bg_color(selectBankDivider_, lv_color_hex(0x5CA2DC), 0);
   lv_obj_set_style_border_width(selectBankDivider_, 0, 0);
   lv_obj_clear_flag(selectBankDivider_, LV_OBJ_FLAG_SCROLLABLE);
@@ -2015,16 +2879,36 @@ void WasherView::buildSelectBankPage() {
   selectBankSubTitle_.font(&lv_font_montserrat_14);
   selectBankSubTitle_.textColor(0x2B4C6B);
   selectBankSubTitle_.text("Select Bank or E-Wallet (Phajay)");
-  lv_obj_align_to(selectBankSubTitle_.native(), selectBankTitle_.native(), LV_ALIGN_OUT_BOTTOM_MID, 0, 4);
+  lv_obj_set_width(selectBankSubTitle_.native(), 314);
+  lv_obj_set_style_text_align(selectBankSubTitle_.native(), LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(selectBankSubTitle_.native(), 108, 36);
 
   selectBankBack_.parent(selectBank_);
-  selectBankBack_.size(116, 50);
-  selectBankBack_.align(Align::TopLeft, 10, 8);
+  selectBankBack_.size(96, 48);
+  selectBankBack_.align(Align::TopLeft, 8, 8);
   selectBankBack_.color(0x0A5C9E);
   selectBankBack_.radius(8);
-  selectBankBack_.text(LV_SYMBOL_LEFT "  BACK");
+  selectBankBack_.text(LV_SYMBOL_LEFT " BACK");
   selectBankBack_.label().font(&lv_font_montserrat_20);
   selectBankBack_.onClicked(backClicked, this);
+
+  // Compact Top-Right Countdown Timer Pill on Screen 3a (Page::SelectBank)
+  selectBankTimerPill_ = lv_obj_create(selectBank_.native());
+  lv_obj_set_size(selectBankTimerPill_, 46, 26);
+  lv_obj_set_pos(selectBankTimerPill_, 426, 10);
+  lv_obj_set_style_radius(selectBankTimerPill_, 7, 0);
+  lv_obj_set_style_bg_color(selectBankTimerPill_, lv_color_hex(0x0B2239), 0);
+  lv_obj_set_style_bg_opa(selectBankTimerPill_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(selectBankTimerPill_, 1, 0);
+  lv_obj_set_style_border_color(selectBankTimerPill_, lv_color_hex(0x38BDF8), 0);
+  lv_obj_set_style_pad_all(selectBankTimerPill_, 0, 0);
+  lv_obj_clear_flag(selectBankTimerPill_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  selectBankTimerLabel_ = lv_label_create(selectBankTimerPill_);
+  lv_label_set_text_fmt(selectBankTimerLabel_, "%us", static_cast<unsigned>(config::PageTimeoutMs / 1000U));
+  lv_obj_set_style_text_font(selectBankTimerLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(selectBankTimerLabel_, lv_color_hex(0xFBBF24), 0);
+  lv_obj_center(selectBankTimerLabel_);
 
   static const char* kBankCodes[6] = {"bcel", "jdb", "ldb", "ib", "stb", "m-money"};
   static const char* kBankNames[6] = {"BCEL OnePay", "JDB Yes Pay", "LDB Trust", "IB Cool", "ST Bank", "M-MoneyX"};
@@ -2282,16 +3166,38 @@ void WasherView::buildSettings() {
   lv_textarea_set_max_length(pinInput_, 8);
   makeLabel(pinTab, "ກົດ SAVE ເພື່ອບັນທຶກ", 12, 115, &notosanslao_shaped_25);
 
-  // New OPTION Tab: Option Selector (1, 2, 3) + Pulse Count Adjuster ([-5] [-1] [ VAL ] [+1] [+5]) + TEST Button
-  const char* optNames[3] = {"OPTION 1", "OPTION 2", "OPTION 3"};
-  for (uint8_t i = 0; i < 3; ++i) {
+  // New OPTION Tab: 3-Mode Selector Bar + Option Selector (1..4) + Pulse Count Adjuster + Pulse Timing (ON/OFF ms)
+  lv_obj_set_style_pad_all(optionTab, 4, 0);
+  lv_obj_clear_flag(optionTab, LV_OBJ_FLAG_SCROLLABLE);
+
+  const char* modeTitles[3] = {"ຕູ້ຊັກ", "ຕູ້ອົບຄູ່", "ຂາຍສິນຄ້າ"};
+  for (uint8_t m = 0; m < 3; ++m) {
+    modeBtns_[m] = lv_btn_create(optionTab);
+    lv_obj_set_size(modeBtns_[m], 146, 28);
+    lv_obj_set_pos(modeBtns_[m], 8 + m * 151, 0);
+    lv_obj_set_style_radius(modeBtns_[m], 6, 0);
+    lv_obj_set_style_bg_color(modeBtns_[m], lv_color_hex(m == deviceMode_ ? 0x20A765 : 0x263746), 0);
+    lv_obj_add_event_cb(modeBtns_[m], modeBtnEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(m)));
+    lv_obj_t* mLbl = lv_label_create(modeBtns_[m]);
+    lv_label_set_text(mLbl, shapeLaoText(modeTitles[m]).c_str());
+    lv_obj_set_style_text_font(mLbl, &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(mLbl, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_center(mLbl);
+  }
+
+  modeLockLabel_ = makeLabel(optionTab, "ສະຖານະ: ຕ້ອງເຊື່ອມຕໍ່ເວັບ (Online) ຈຶ່ງປ່ຽນໂໝດໄດ້", 8, 29, &notosanslao_shaped_20);
+  lv_obj_set_style_text_color(modeLockLabel_, lv_color_hex(0xE85D55), 0);
+
+  const char* optNames[4] = {"OPT 1", "OPT 2", "OPT 3", "OPT 4"};
+  for (uint8_t i = 0; i < 4; ++i) {
     optionTabBtns_[i] = lv_btn_create(optionTab);
-    lv_obj_set_size(optionTabBtns_[i], 140, 36);
-    lv_obj_set_pos(optionTabBtns_[i], 10 + i * 150, 6);
+    lv_obj_set_size(optionTabBtns_[i], 108, 28);
+    lv_obj_set_pos(optionTabBtns_[i], 8 + i * 114, 51);
     lv_obj_set_style_radius(optionTabBtns_[i], 6, 0);
     lv_obj_set_style_bg_color(optionTabBtns_[i], lv_color_hex(i == 0 ? 0x1686C3 : 0x263746), 0);
     lv_obj_add_event_cb(optionTabBtns_[i], optionTabSelectEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
     lv_obj_t* btnLbl = lv_label_create(optionTabBtns_[i]);
+    optionTabBtnLabels_[i] = btnLbl;
     lv_label_set_text(btnLbl, optNames[i]);
     lv_obj_set_style_text_font(btnLbl, &lv_font_montserrat_14, 0);
     lv_obj_center(btnLbl);
@@ -2299,37 +3205,39 @@ void WasherView::buildSettings() {
 
   // Value display and adjustment card
   lv_obj_t* optCard = lv_obj_create(optionTab);
-  lv_obj_set_size(optCard, 442, 106);
-  lv_obj_set_pos(optCard, 10, 48);
+  lv_obj_set_size(optCard, 452, 76);
+  lv_obj_set_pos(optCard, 8, 82);
   lv_obj_set_style_bg_color(optCard, lv_color_hex(0x1B2A38), 0);
   lv_obj_set_style_border_color(optCard, lv_color_hex(0x2D3E4F), 0);
   lv_obj_set_style_border_width(optCard, 1, 0);
   lv_obj_set_style_radius(optCard, 8, 0);
-  lv_obj_set_style_pad_all(optCard, 6, 0);
+  lv_obj_set_style_pad_all(optCard, 4, 0);
   lv_obj_clear_flag(optCard, LV_OBJ_FLAG_SCROLLABLE);
 
   lv_obj_t* optTitle = lv_label_create(optCard);
-  lv_label_set_text(optTitle, shapeLaoText("ຈຳນວນກົດ Pulse (Relay):").c_str());
+  optionCardTitleLabel_ = optTitle;
+  lv_label_set_text(optTitle, shapeLaoText("ຈຳນວນກົດ Pulse (IO45/IO46):").c_str());
   lv_obj_set_style_text_font(optTitle, &notosanslao_shaped_20, 0);
   lv_obj_set_style_text_color(optTitle, lv_color_hex(0x52D3A5), 0);
-  lv_obj_set_pos(optTitle, 8, 4);
+  lv_obj_set_pos(optTitle, 6, 0);
 
   // Buttons: [-5] [-1] [ VALUE ] [+1] [+5] [ TEST ]
   const struct { const char* label; int diff; int x; uint32_t color; } adjBtns[] = {
     {"-5", -5, 6, 0x263746},
     {"-1", -1, 68, 0x263746},
-    {"+1", +1, 236, 0x263746},
-    {"+5", +5, 298, 0x263746},
+    {"+1", +1, 240, 0x263746},
+    {"+5", +5, 302, 0x263746},
   };
 
   for (int i = 0; i < 4; ++i) {
     lv_obj_t* b = lv_btn_create(optCard);
-    lv_obj_set_size(b, 56, 42);
-    lv_obj_set_pos(b, adjBtns[i].x, 46);
+    lv_obj_set_size(b, 56, 34);
+    lv_obj_set_pos(b, adjBtns[i].x, 28);
     lv_obj_set_style_bg_color(b, lv_color_hex(adjBtns[i].color), 0);
     lv_obj_set_style_radius(b, 6, 0);
     lv_obj_add_event_cb(b, optionPulseAdjustEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(adjBtns[i].diff)));
     lv_obj_t* l = lv_label_create(b);
+    optionAdjBtnLabels_[i] = l;
     lv_label_set_text(l, adjBtns[i].label);
     lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
     lv_obj_center(l);
@@ -2337,8 +3245,8 @@ void WasherView::buildSettings() {
 
   // Center Value Display Box
   lv_obj_t* valBox = lv_obj_create(optCard);
-  lv_obj_set_size(valBox, 98, 42);
-  lv_obj_set_pos(valBox, 130, 46);
+  lv_obj_set_size(valBox, 102, 34);
+  lv_obj_set_pos(valBox, 131, 28);
   lv_obj_set_style_bg_color(valBox, lv_color_hex(0x101820), 0);
   lv_obj_set_style_border_color(valBox, lv_color_hex(0x20A765), 0);
   lv_obj_set_style_border_width(valBox, 2, 0);
@@ -2353,8 +3261,8 @@ void WasherView::buildSettings() {
 
   // TEST Button
   lv_obj_t* testBtn = lv_btn_create(optCard);
-  lv_obj_set_size(testBtn, 66, 42);
-  lv_obj_set_pos(testBtn, 360, 46);
+  lv_obj_set_size(testBtn, 72, 34);
+  lv_obj_set_pos(testBtn, 364, 28);
   lv_obj_set_style_bg_color(testBtn, lv_color_hex(0xE05D44), 0);
   lv_obj_set_style_radius(testBtn, 6, 0);
   lv_obj_add_event_cb(testBtn, optionTestRelayEvent, LV_EVENT_CLICKED, nullptr);
@@ -2363,12 +3271,94 @@ void WasherView::buildSettings() {
   lv_obj_set_style_text_font(testLbl, &lv_font_montserrat_14, 0);
   lv_obj_center(testLbl);
 
-  // Bottom note
-  lv_obj_t* optNote = lv_label_create(optionTab);
-  lv_label_set_text(optNote, shapeLaoText("ກົດປຸ່ມ SAVE ດ້ານເທິງຂວາ ເພື່ອບັນທຶກຄ່າ").c_str());
-  lv_obj_set_style_text_font(optNote, &notosanslao_shaped_20, 0);
-  lv_obj_set_style_text_color(optNote, lv_color_hex(0x8A9BA8), 0);
-  lv_obj_set_pos(optNote, 14, 166);
+  // Pulse Timing / Frequency Card (ON ms & OFF ms)
+  lv_obj_t* timingCard = lv_obj_create(optionTab);
+  lv_obj_set_size(timingCard, 452, 64);
+  lv_obj_set_pos(timingCard, 8, 161);
+  lv_obj_set_style_bg_color(timingCard, lv_color_hex(0x1B2A38), 0);
+  lv_obj_set_style_border_color(timingCard, lv_color_hex(0x2D3E4F), 0);
+  lv_obj_set_style_border_width(timingCard, 1, 0);
+  lv_obj_set_style_radius(timingCard, 8, 0);
+  lv_obj_set_style_pad_all(timingCard, 4, 0);
+  lv_obj_clear_flag(timingCard, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t* timingTitle = lv_label_create(timingCard);
+  lv_label_set_text(timingTitle, shapeLaoText("ຄວາມຖີ່ Pulse (ON / OFF ມິນລີວິນາທີ):").c_str());
+  lv_obj_set_style_text_font(timingTitle, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(timingTitle, lv_color_hex(0xFBBF24), 0);
+  lv_obj_set_pos(timingTitle, 6, -2);
+
+  pulseFreqLabel_ = lv_label_create(timingCard);
+  lv_obj_set_style_text_font(pulseFreqLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(pulseFreqLabel_, lv_color_hex(0x38BDF8), 0);
+  lv_obj_align(pulseFreqLabel_, LV_ALIGN_TOP_RIGHT, -6, 2);
+
+  // Left: ON (ms) [-10] [ 80 ms ] [+10]
+  lv_obj_t* onTitle = lv_label_create(timingCard);
+  lv_label_set_text(onTitle, "ON:");
+  lv_obj_set_style_text_font(onTitle, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(onTitle, lv_color_hex(0x38BDF8), 0);
+  lv_obj_set_pos(onTitle, 6, 30);
+
+  const struct { const char* txt; int code; int x; uint32_t col; } tBtns[4] = {
+    {"-10", 1, 36,  0xC73934},
+    {"+10", 2, 172, 0x1686C3},
+    {"-10", 3, 260, 0xC73934},
+    {"+10", 4, 396, 0x1686C3},
+  };
+  for (int i = 0; i < 4; ++i) {
+    lv_obj_t* tb = lv_btn_create(timingCard);
+    lv_obj_set_size(tb, 42, 30);
+    lv_obj_set_pos(tb, tBtns[i].x, 24);
+    lv_obj_set_style_bg_color(tb, lv_color_hex(tBtns[i].col), 0);
+    lv_obj_set_style_radius(tb, 6, 0);
+    lv_obj_add_event_cb(tb, pulseTimingAdjustEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(tBtns[i].code)));
+    lv_obj_add_event_cb(tb, pulseTimingAdjustEvent, LV_EVENT_LONG_PRESSED_REPEAT, reinterpret_cast<void*>(static_cast<intptr_t>(tBtns[i].code)));
+    lv_obj_t* tl = lv_label_create(tb);
+    lv_label_set_text(tl, tBtns[i].txt);
+    lv_obj_set_style_text_font(tl, &lv_font_montserrat_14, 0);
+    lv_obj_center(tl);
+  }
+
+  lv_obj_t* onBox = lv_obj_create(timingCard);
+  lv_obj_set_size(onBox, 86, 30);
+  lv_obj_set_pos(onBox, 82, 24);
+  lv_obj_set_style_bg_color(onBox, lv_color_hex(0x101820), 0);
+  lv_obj_set_style_border_color(onBox, lv_color_hex(0x38BDF8), 0);
+  lv_obj_set_style_border_width(onBox, 1, 0);
+  lv_obj_set_style_radius(onBox, 6, 0);
+  lv_obj_set_style_pad_all(onBox, 0, 0);
+  lv_obj_clear_flag(onBox, LV_OBJ_FLAG_SCROLLABLE);
+
+  pulseOnValLabel_ = lv_label_create(onBox);
+  lv_obj_set_style_text_font(pulseOnValLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(pulseOnValLabel_, lv_color_hex(0xFFD700), 0);
+  lv_obj_center(pulseOnValLabel_);
+
+  // Right: OFF (ms) [-10] [ 120 ms ] [+10]
+  lv_obj_t* offTitle = lv_label_create(timingCard);
+  lv_label_set_text(offTitle, "OFF:");
+  lv_obj_set_style_text_font(offTitle, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(offTitle, lv_color_hex(0xFBBF24), 0);
+  lv_obj_set_pos(offTitle, 222, 30);
+
+  lv_obj_t* offBox = lv_obj_create(timingCard);
+  lv_obj_set_size(offBox, 86, 30);
+  lv_obj_set_pos(offBox, 306, 24);
+  lv_obj_set_style_bg_color(offBox, lv_color_hex(0x101820), 0);
+  lv_obj_set_style_border_color(offBox, lv_color_hex(0xFBBF24), 0);
+  lv_obj_set_style_border_width(offBox, 1, 0);
+  lv_obj_set_style_radius(offBox, 6, 0);
+  lv_obj_set_style_pad_all(offBox, 0, 0);
+  lv_obj_clear_flag(offBox, LV_OBJ_FLAG_SCROLLABLE);
+
+  pulseOffValLabel_ = lv_label_create(offBox);
+  lv_obj_set_style_text_font(pulseOffValLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(pulseOffValLabel_, lv_color_hex(0xFFD700), 0);
+  lv_obj_center(pulseOffValLabel_);
+
+  updateOptionTabDisplay();
+  updatePulseTimingDisplay();
 
   makeLabel(terminalTab, "TID:", 6, 12, &lv_font_montserrat_14);
   terminalInput_ = makeTextArea(terminalTab, 54, 2, 180, settings_->terminalId.c_str());
@@ -2395,14 +3385,16 @@ void WasherView::buildSettings() {
 
   String timeOptions;
   for (uint16_t n = 1; n <= 180; ++n) { if (n > 1) timeOptions += '\n'; timeOptions += n; }
-  for (uint8_t i = 0; i < 3; ++i) {
-    makeLabel(timerTab, ("OPTION " + String(i + 1)).c_str(), 8, 8 + i * 55);
+  for (uint8_t i = 0; i < 4; ++i) {
+    makeLabel(timerTab, ("OPTION " + String(i + 1)).c_str(), 8, 6 + i * 48);
     timeDropdown_[i] = lv_dropdown_create(timerTab);
     lv_dropdown_set_options(timeDropdown_[i], timeOptions.c_str());
-    lv_dropdown_set_selected(timeDropdown_[i], settings_->durationMinutes[i] - 1);
-    lv_obj_set_size(timeDropdown_[i], 120, 40);
-    lv_obj_set_pos(timeDropdown_[i], 130, i * 55);
-    makeLabel(timerTab, "ນາທີ", 270, 8 + i * 55, &notosanslao_shaped_25);
+    uint16_t initDur = (deviceMode_ == MODE_DRYER) ? settings_->dryerDurationMinutes[i] : settings_->durationMinutes[i];
+    if (initDur < 1) initDur = 1;
+    lv_dropdown_set_selected(timeDropdown_[i], initDur - 1);
+    lv_obj_set_size(timeDropdown_[i], 120, 38);
+    lv_obj_set_pos(timeDropdown_[i], 130, i * 48);
+    makeLabel(timerTab, "ນາທີ", 270, 6 + i * 48, &notosanslao_shaped_25);
   }
 
   lv_obj_set_style_pad_all(displayTab, 8, 0);
@@ -2629,8 +3621,25 @@ void WasherView::show(Page page) {
     else lv_obj_clear_flag(netGlobe_, LV_OBJ_FLAG_HIDDEN);
   }
 
+  if (page == Page::Home || page == Page::Select) {
+    const uint32_t step = effectiveVendingStep();
+    const uint32_t initAmt = (settings_ && settings_->vendingInitial > 0) ? settings_->vendingInitial : step;
+    vendingAmount_ = initAmt;
+    customAmount_ = initAmt;
+    dryerMult_[0] = 1;
+    dryerMult_[1] = 1;
+  }
+  if (page == Page::Select) {
+    refreshSelectModeLayout();
+  }
+  if (page == Page::Select || page == Page::SelectBank || page == Page::QrCode) {
+    qrTimeoutSec_ = 0;
+    setQrTimeoutSeconds((page == Page::QrCode ? config::QrScanTimeoutMs : config::PageTimeoutMs) / 1000U);
+  }
+
   if (page == Page::Settings && prevPage != Page::WifiScan && settings_) {
     settings_->load();
+    deviceMode_ = settings_->deviceMode;
     if (terminalInput_) lv_textarea_set_text(terminalInput_, settings_->terminalId.c_str());
     if (pinInput_) lv_textarea_set_text(pinInput_, settings_->settingsPin.c_str());
     if (wifiSsidInput_) lv_textarea_set_text(wifiSsidInput_, settings_->wifiSsid.c_str());
@@ -2649,9 +3658,14 @@ void WasherView::show(Page page) {
     if (brightnessValue_) lv_label_set_text_fmt(brightnessValue_, "%u", settings_->brightness);
     if (volumeSlider_) lv_slider_set_value(volumeSlider_, settings_->volume, LV_ANIM_OFF);
     if (volumeValue_) lv_label_set_text_fmt(volumeValue_, "%u%%", settings_->volume);
-    for (uint8_t i = 0; i < 3; ++i) {
-      if (timeDropdown_[i]) lv_dropdown_set_selected(timeDropdown_[i], settings_->durationMinutes[i] - 1);
+    for (uint8_t i = 0; i < 4; ++i) {
+      if (timeDropdown_[i]) {
+        uint16_t dur = (deviceMode_ == MODE_DRYER) ? settings_->dryerDurationMinutes[i] : settings_->durationMinutes[i];
+        if (dur < 1) dur = 1;
+        lv_dropdown_set_selected(timeDropdown_[i], dur - 1);
+      }
     }
+    updateModeSelectorUi();
     updateOptionTabDisplay();
   }
 
@@ -2956,10 +3970,16 @@ String WasherView::numberFormat(uint32_t value) const {
 }
 
 void WasherView::setPrice(uint8_t option, uint32_t price) {
-  if (option < 1 || option > 3) return;
+  if (option < 1 || option > 4) return;
   prices_[option - 1] = price;
-  String text = numberFormat(price) + " LAK";
-  priceLabels_[option - 1].text(text.c_str());
+  if (option <= 3) {
+    String text = numberFormat(price) + " LAK";
+    priceLabels_[option - 1].text(text.c_str());
+  }
+  if (deviceMode_ == MODE_DRYER) {
+    refreshDryerCabinetUi(0, true);
+    refreshDryerCabinetUi(1, true);
+  }
   if (option == qrSelectedOption_) {
     if (currentPage_ == Page::QrCode) updateQrInfo(option);
     if (currentPage_ == Page::SelectBank) updateSelectBankInfo(option);
@@ -2967,9 +3987,9 @@ void WasherView::setPrice(uint8_t option, uint32_t price) {
 }
 
 void WasherView::setSelectBankOption(uint8_t option) {
-  if (option < 1 || option > 3) return;
+  if (option < 1 || option > 4) return;
   qrSelectedOption_ = option;
-  const uint32_t barColors[3] = {0x005CB3, 0xD68F00, 0xCC2900};
+  const uint32_t barColors[4] = {0x005CB3, 0xD68F00, 0xCC2900, 0x7C3AED};
   if (selectBankBottomBar_) {
     lv_obj_set_style_bg_color(selectBankBottomBar_, lv_color_hex(barColors[option - 1]), 0);
   }
@@ -2977,12 +3997,33 @@ void WasherView::setSelectBankOption(uint8_t option) {
 }
 
 void WasherView::updateSelectBankInfo(uint8_t option) {
-  if (option < 1 || option > 3) return;
-  const char* tempNames[3] = {"ນ້ຳເຢັນ COLD", "ນ້ຳອຸ່ນ WARM", "ນ້ຳຮ້ອນ HOT"};
-  String priceText = numberFormat(prices_[option - 1]) + " LAK";
+  if (option < 1 || option > 4) return;
+  uint32_t dispPrice = (deviceMode_ == MODE_VENDING || customAmount_ > 0) ? customAmount_ : prices_[option - 1];
+  if (deviceMode_ == MODE_WASHER) {
+    dispPrice = prices_[option - 1];
+  }
+  String priceText = numberFormat(dispPrice) + " LAK";
   char buf[256];
-  snprintf(buf, sizeof(buf), "ອຸນຫະພູມ: %s | ລາຄາ/Price: %s",
-           tempNames[option - 1], priceText.c_str());
+  if (deviceMode_ == MODE_DRYER) {
+    const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
+    const String d2 = (settings_ && !settings_->dryerNo[1].isEmpty()) ? settings_->dryerNo[1] : "2";
+    String dName;
+    if (option == 1) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ເລີ່ມອົບໃໝ່)";
+    else if (option == 2) dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ເລີ່ມອົບໃໝ່)";
+    else if (option == 3) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ຕໍ່ເວລາ)";
+    else dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ຕໍ່ເວລາ)";
+    if (option >= 3 && activeMultiplier_ > 1) {
+      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(activeMultiplier_), priceText.c_str());
+    } else {
+      snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
+    }
+  } else if (deviceMode_ == MODE_VENDING) {
+    snprintf(buf, sizeof(buf), "ຊຳລະຄ່າສິນຄ້າ/ບໍລິການ | ລາຄາ: %s", priceText.c_str());
+  } else {
+    const char* tempNames[4] = {"ນ້ຳເຢັນ COLD", "ນ້ຳອຸ່ນ WARM", "ນ້ຳຮ້ອນ HOT", "ພິເສດ EXTRA"};
+    snprintf(buf, sizeof(buf), "ອຸນຫະພູມ: %s | ລາຄາ/Price: %s",
+             tempNames[option - 1], priceText.c_str());
+  }
   selectBankInfoLabel_.text(buf);
 }
 
@@ -3023,13 +4064,13 @@ void WasherView::setSelectedBank(const char* bankCode) {
 }
 
 void WasherView::setQrOption(uint8_t option) {
-  if (option < 1 || option > 3) return;
+  if (option < 1 || option > 4) return;
   qrSelectedOption_ = option;
 
-  const uint32_t barColors[3] = {0x005CB3, 0xD68F00, 0xCC2900}; // Solid Cold, Warm, Hot colors for bottom bar
-  const uint32_t mainColors[3] = {0x1A8CFF, 0xF09B0A, 0xFF5522}; // Primary temperature accent
-  const uint32_t subColors[3] = {0x38BDF8, 0xFBBF24, 0xFB923C};  // Secondary luminous accent
-  const uint32_t haloColors[3] = {0xE0F2FE, 0xFEF3C7, 0xFFEDD5}; // Soft pastel halo tint
+  const uint32_t barColors[4] = {0x005CB3, 0xD68F00, 0xCC2900, 0x7C3AED}; // Solid Cold, Warm, Hot, Extra colors
+  const uint32_t mainColors[4] = {0x1A8CFF, 0xF09B0A, 0xFF5522, 0x8B5CF6};
+  const uint32_t subColors[4] = {0x38BDF8, 0xFBBF24, 0xFB923C, 0xA78BFA};
+  const uint32_t haloColors[4] = {0xE0F2FE, 0xFEF3C7, 0xFFEDD5, 0xEDE9FE};
   uint8_t idx = option - 1;
 
   if (qrBottomBar_) {
@@ -3097,13 +4138,34 @@ void WasherView::setQrOption(uint8_t option) {
 }
 
 void WasherView::updateQrInfo(uint8_t option) {
-  if (option < 1 || option > 3) return;
-  const char* tempNames[3] = {"ນ້ຳເຢັນ COLD", "ນ້ຳອຸ່ນ WARM", "ນ້ຳຮ້ອນ HOT"};
-  String priceText = numberFormat(prices_[option - 1]) + " LAK";
-  
+  if (option < 1 || option > 4) return;
+  uint32_t dispPrice = (deviceMode_ == MODE_VENDING || customAmount_ > 0) ? customAmount_ : prices_[option - 1];
+  if (deviceMode_ == MODE_WASHER) {
+    dispPrice = prices_[option - 1];
+  }
+  String priceText = numberFormat(dispPrice) + " LAK";
+
   char buf[256];
-  snprintf(buf, sizeof(buf), "ອຸນຫະພູມ: %s | ລາຄາ/Price: %s", 
-           tempNames[option - 1], priceText.c_str());
+  if (deviceMode_ == MODE_DRYER) {
+    const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
+    const String d2 = (settings_ && !settings_->dryerNo[1].isEmpty()) ? settings_->dryerNo[1] : "2";
+    String dName;
+    if (option == 1) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ເລີ່ມອົບໃໝ່)";
+    else if (option == 2) dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ເລີ່ມອົບໃໝ່)";
+    else if (option == 3) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ຕໍ່ເວລາ)";
+    else dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ຕໍ່ເວລາ)";
+    if (option >= 3 && activeMultiplier_ > 1) {
+      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(activeMultiplier_), priceText.c_str());
+    } else {
+      snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
+    }
+  } else if (deviceMode_ == MODE_VENDING) {
+    snprintf(buf, sizeof(buf), "ຊຳລະຄ່າສິນຄ້າ/ບໍລິການ | ລາຄາ: %s", priceText.c_str());
+  } else {
+    const char* tempNames[4] = {"ນ້ຳເຢັນ COLD", "ນ້ຳອຸ່ນ WARM", "ນ້ຳຮ້ອນ HOT", "ພິເສດ EXTRA"};
+    snprintf(buf, sizeof(buf), "ອຸນຫະພູມ: %s | ລາຄາ/Price: %s",
+             tempNames[option - 1], priceText.c_str());
+  }
   qrInfoLabel_.text(buf);
 }
 
@@ -3143,12 +4205,28 @@ void WasherView::revealQrCode() {
 void WasherView::setQrTimeoutSeconds(uint32_t seconds) {
   if (qrTimeoutSec_ == seconds) return;
   qrTimeoutSec_ = seconds;
+  const uint32_t pillBrd = (seconds <= 10U) ? 0xEF4444 : 0x38BDF8;
+  const uint32_t pillTxt = (seconds <= 10U) ? 0xFF6B6B : 0xFBBF24;
+  if (selectTimerPill_) {
+    lv_obj_set_style_border_color(selectTimerPill_, lv_color_hex(pillBrd), 0);
+  }
+  if (selectTimerLabel_) {
+    lv_label_set_text_fmt(selectTimerLabel_, "%lus", static_cast<unsigned long>(seconds));
+    lv_obj_set_style_text_color(selectTimerLabel_, lv_color_hex(pillTxt), 0);
+  }
+  if (selectBankTimerPill_) {
+    lv_obj_set_style_border_color(selectBankTimerPill_, lv_color_hex(pillBrd), 0);
+  }
+  if (selectBankTimerLabel_) {
+    lv_label_set_text_fmt(selectBankTimerLabel_, "%lus", static_cast<unsigned long>(seconds));
+    lv_obj_set_style_text_color(selectBankTimerLabel_, lv_color_hex(pillTxt), 0);
+  }
   if (qrTimeoutArc_) {
     lv_arc_set_value(qrTimeoutArc_, seconds);
   }
   if (qrTimeoutValLabel_) {
     lv_label_set_text_fmt(qrTimeoutValLabel_, "%lus", static_cast<unsigned long>(seconds));
-    lv_obj_set_style_text_color(qrTimeoutValLabel_, lv_color_hex(seconds <= 5 ? 0xE85D55 : 0x0B2239), 0);
+    lv_obj_set_style_text_color(qrTimeoutValLabel_, lv_color_hex(seconds <= 10U ? 0xE85D55 : 0x0B2239), 0);
   }
 }
 
@@ -3249,10 +4327,19 @@ void WasherView::setConnection(bool wifiConnected, bool mqttConnected, int rssi)
       }
     }
   }
+  updateModeSelectorUi();
 }
 
 void WasherView::setWifiStatus(const String& status) {
-  if (wifiStatusLabel_) lv_label_set_text(wifiStatusLabel_, status.c_str());
+  if (!wifiStatusLabel_) return;
+  lv_label_set_text(wifiStatusLabel_, shapeLaoText(status.c_str()).c_str());
+  if (status.startsWith("ເຊື່ອມຕໍ່:") || status.indexOf("ONLINE") >= 0) {
+    lv_obj_set_style_text_color(wifiStatusLabel_, lv_color_hex(0x20A765), 0);
+  } else if (status.startsWith("ກຳລັງເຊື່ອມຕໍ່") || status.indexOf("CONNECTING") >= 0) {
+    lv_obj_set_style_text_color(wifiStatusLabel_, lv_color_hex(0xFFB020), 0);
+  } else {
+    lv_obj_set_style_text_color(wifiStatusLabel_, lv_color_hex(0xE85D55), 0);
+  }
 }
 
 void WasherView::setWifiProfiles(const String& ssid1, const String& password1,
@@ -3364,7 +4451,15 @@ void WasherView::settingsClicked(Object&, void*) {
 void WasherView::openSettingsGate() {
   enteredPin_ = "";
   pinDots_.text("_ _ _ _");
-  pinError_.text("");
+  const uint32_t now = millis();
+  if (pinLockoutUntilMs_ != 0 && static_cast<int32_t>(pinLockoutUntilMs_ - now) > 0) {
+    const uint32_t waitSec = (pinLockoutUntilMs_ - now + 999U) / 1000U;
+    pinError_.text(shapeLaoText(("ກະລຸນາລໍຖ້າ " + String(waitSec) + " ວິນາທີ").c_str()).c_str());
+  } else {
+    pinLockoutUntilMs_ = 0;
+    pinFailCount_ = 0;
+    pinError_.text("");
+  }
   settingsButton_.hidden(true);
   settingsButtonHideAt_ = 0;
   show(Page::Pin);
@@ -3390,17 +4485,49 @@ void WasherView::pinKeyEvent(lv_event_t* event) {
 }
 
 void WasherView::appendPin(char key) {
-  if (key == 'C') enteredPin_ = "";
-  else if (key == 'E') {
-    if (enteredPin_ == settings_->settingsPin || enteredPin_ == "1234") {
+  const uint32_t now = millis();
+  if (pinLockoutUntilMs_ != 0 && static_cast<int32_t>(pinLockoutUntilMs_ - now) > 0) {
+    const uint32_t waitSec = (pinLockoutUntilMs_ - now + 999U) / 1000U;
+    enteredPin_ = "";
+    pinDots_.text("_ _ _ _");
+    pinError_.text(shapeLaoText(("ກະລຸນາລໍຖ້າ " + String(waitSec) + " ວິນາທີ").c_str()).c_str());
+    if (listener_) listener_->beep(2);
+    return;
+  }
+  pinLockoutUntilMs_ = 0;
+
+  const String targetPin = (settings_ && settings_->settingsPin.length() >= 4 && settings_->settingsPin != "1234")
+                               ? settings_->settingsPin
+                               : String("8998");
+
+  if (key == 'C') {
+    enteredPin_ = "";
+    pinError_.text("");
+  } else if (key == 'E') {
+    if (enteredPin_.length() >= 4 && enteredPin_ == targetPin) {
+      pinFailCount_ = 0;
+      pinLockoutUntilMs_ = 0;
       enteredPin_ = "";
       pinError_.text("");
       show(Page::Settings);
       return;
     }
+    ++pinFailCount_;
     enteredPin_ = "";
-    pinError_.text(shapeLaoText("ລະຫັດ PIN ບໍ່ຖືກຕ້ອງ").c_str());
-  } else if (enteredPin_.length() < 8) enteredPin_ += key;
+    if (listener_) listener_->beep(2);
+    if (pinFailCount_ >= 3) {
+      pinLockoutUntilMs_ = now + 15000U;
+      pinFailCount_ = 0;
+      pinDots_.text("_ _ _ _");
+      pinError_.text(shapeLaoText("ລະຫັດຜິດ 3 ຄັ້ງ! ລ໊ອກ 15 ວິນາທີ").c_str());
+      show(Page::Home);
+      return;
+    }
+    pinError_.text(shapeLaoText(("ລະຫັດ PIN ບໍ່ຖືກຕ້ອງ (" + String(pinFailCount_) + "/3)").c_str()).c_str());
+  } else if (key >= '0' && key <= '9' && enteredPin_.length() < 8) {
+    enteredPin_ += key;
+    pinError_.text("");
+  }
 
   String dots;
   const uint8_t dotsCount = (enteredPin_.length() > 4) ? enteredPin_.length() : 4;
@@ -3441,7 +4568,7 @@ void WasherView::optionTabSelectEvent(lv_event_t* event) {
   if (!instance_) return;
   if (instance_->listener_) instance_->listener_->beep(1);
   const uint8_t idx = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
-  instance_->selectedOptionTab_ = (idx < 3) ? idx : 0;
+  instance_->selectedOptionTab_ = (idx < 4) ? idx : 0;
   instance_->updateOptionTabDisplay();
 }
 
@@ -3450,31 +4577,330 @@ void WasherView::optionPulseAdjustEvent(lv_event_t* event) {
   if (instance_->listener_) instance_->listener_->beep(1);
   const int diff = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
   uint8_t currentIdx = instance_->selectedOptionTab_;
-  if (currentIdx >= 3) currentIdx = 0;
-  int val = static_cast<int>(instance_->settings_->pulseCount[currentIdx]) + diff;
+  if (currentIdx >= 4) currentIdx = 0;
+
+  if (instance_->deviceMode_ == MODE_VENDING) {
+    const int64_t lakDiff = static_cast<int64_t>(diff) * 1000LL;
+    if (currentIdx == 0) {
+      int64_t v = static_cast<int64_t>(instance_->settings_->lakPerPulse) + lakDiff;
+      if (v < 1000) v = 1000;
+      if (v > 100000) v = 100000;
+      uint32_t newLak = static_cast<uint32_t>(v);
+      instance_->settings_->lakPerPulse = newLak;
+      // Sync Step +/- and Min with LAK/Pulse, and align Initial
+      instance_->settings_->vendingStep = newLak;
+      instance_->settings_->vendingMin  = newLak;
+      if (instance_->settings_->vendingInitial < newLak) {
+        instance_->settings_->vendingInitial = newLak;
+      } else if ((instance_->settings_->vendingInitial % newLak) != 0) {
+        instance_->settings_->vendingInitial = ((instance_->settings_->vendingInitial + newLak - 1) / newLak) * newLak;
+      }
+      instance_->vendingAmount_ = instance_->settings_->vendingInitial;
+      instance_->refreshVendingUi();
+    } else if (currentIdx == 1) {
+      const uint32_t step = instance_->effectiveVendingStep();
+      int64_t v = static_cast<int64_t>(instance_->settings_->vendingInitial) + static_cast<int64_t>(diff) * static_cast<int64_t>(step);
+      if (v < static_cast<int64_t>(step)) v = step;
+      if (v > 500000) v = (500000 / step) * step;
+      instance_->settings_->vendingInitial = static_cast<uint32_t>(v);
+      instance_->settings_->vendingMin = step;
+      instance_->vendingAmount_ = static_cast<uint32_t>(v);
+      instance_->refreshVendingUi();
+    } else if (currentIdx == 2) {
+      const uint32_t lakP = instance_->settings_->lakPerPulse > 0 ? instance_->settings_->lakPerPulse : 1000;
+      int64_t v = static_cast<int64_t>(instance_->settings_->vendingStep) + static_cast<int64_t>(diff) * static_cast<int64_t>(lakP);
+      if (v < static_cast<int64_t>(lakP)) v = lakP;
+      if (v > 100000) v = (100000 / lakP) * lakP;
+      uint32_t newStep = static_cast<uint32_t>(v);
+      instance_->settings_->vendingStep = newStep;
+      instance_->settings_->vendingMin  = newStep;
+      if (instance_->settings_->vendingInitial < newStep) {
+        instance_->settings_->vendingInitial = newStep;
+      } else if ((instance_->settings_->vendingInitial % newStep) != 0) {
+        instance_->settings_->vendingInitial = ((instance_->settings_->vendingInitial + newStep - 1) / newStep) * newStep;
+      }
+      instance_->vendingAmount_ = instance_->settings_->vendingInitial;
+      instance_->refreshVendingUi();
+    } else {
+      const uint32_t step = instance_->effectiveVendingStep();
+      int64_t v = static_cast<int64_t>(instance_->settings_->vendingMax) + lakDiff;
+      if (v < static_cast<int64_t>(step)) v = step;
+      if (v > 1000000) v = 1000000;
+      instance_->settings_->vendingMax = static_cast<uint32_t>(v);
+      instance_->refreshVendingUi();
+    }
+    instance_->updateOptionTabDisplay();
+    return;
+  }
+
+  uint8_t* targetArr = (instance_->deviceMode_ == MODE_DRYER) ? instance_->settings_->dryerPulseCount : instance_->settings_->pulseCount;
+  int val = static_cast<int>(targetArr[currentIdx]) + diff;
   if (val < 0) val = 0;
   if (val > 50) val = 50;
-  instance_->settings_->pulseCount[currentIdx] = static_cast<uint8_t>(val);
+  targetArr[currentIdx] = static_cast<uint8_t>(val);
   instance_->updateOptionTabDisplay();
 }
 
 void WasherView::optionTestRelayEvent(lv_event_t*) {
   if (!instance_ || !instance_->settings_ || !instance_->listener_) return;
   instance_->listener_->beep(1);
+  if (instance_->deviceMode_ == MODE_VENDING) {
+    instance_->listener_->onRelayTest(1, 1);
+    return;
+  }
   uint8_t currentIdx = instance_->selectedOptionTab_;
-  if (currentIdx >= 3) currentIdx = 0;
-  instance_->listener_->onRelayTest(currentIdx + 1, instance_->settings_->pulseCount[currentIdx]);
+  if (currentIdx >= 4) currentIdx = 0;
+  const uint8_t* targetArr = (instance_->deviceMode_ == MODE_DRYER) ? instance_->settings_->dryerPulseCount : instance_->settings_->pulseCount;
+  instance_->listener_->onRelayTest(currentIdx + 1, targetArr[currentIdx]);
+}
+
+void WasherView::pulseTimingAdjustEvent(lv_event_t* event) {
+  if (!instance_ || !instance_->settings_) return;
+  if (instance_->listener_) instance_->listener_->beep(1);
+  const int code = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+  const bool isOff = (code == 3 || code == 4);
+  const int diff = (code == 1 || code == 3) ? -10 : 10;
+  if (!isOff) {
+    int val = static_cast<int>(instance_->settings_->pulseOnMs) + diff;
+    if (val < 10) val = 10;
+    if (val > 2000) val = 2000;
+    instance_->settings_->pulseOnMs = static_cast<uint16_t>(val);
+  } else {
+    int val = static_cast<int>(instance_->settings_->pulseOffMs) + diff;
+    if (val < 10) val = 10;
+    if (val > 2000) val = 2000;
+    instance_->settings_->pulseOffMs = static_cast<uint16_t>(val);
+  }
+  instance_->updatePulseTimingDisplay();
+}
+
+void WasherView::updatePulseTimingDisplay() {
+  if (!settings_) return;
+  const uint16_t onMs = settings_->pulseOnMs ? settings_->pulseOnMs : 80;
+  const uint16_t offMs = settings_->pulseOffMs ? settings_->pulseOffMs : 120;
+  if (pulseOnValLabel_) {
+    lv_label_set_text_fmt(pulseOnValLabel_, "%u ms", static_cast<unsigned>(onMs));
+  }
+  if (pulseOffValLabel_) {
+    lv_label_set_text_fmt(pulseOffValLabel_, "%u ms", static_cast<unsigned>(offMs));
+  }
+  if (pulseFreqLabel_) {
+    const uint32_t period = static_cast<uint32_t>(onMs) + static_cast<uint32_t>(offMs);
+    const uint32_t hzTenths = period > 0 ? (10000U + period / 2U) / period : 0U;
+    char fbuf[32];
+    snprintf(fbuf, sizeof(fbuf), "%lu.%lu Hz (%lums)",
+             static_cast<unsigned long>(hzTenths / 10U),
+             static_cast<unsigned long>(hzTenths % 10U),
+             static_cast<unsigned long>(period));
+    lv_label_set_text(pulseFreqLabel_, fbuf);
+    lv_obj_align(pulseFreqLabel_, LV_ALIGN_TOP_RIGHT, -6, 2);
+  }
 }
 
 void WasherView::updateOptionTabDisplay() {
-  for (uint8_t i = 0; i < 3; ++i) {
+  const bool isVending = (deviceMode_ == MODE_VENDING);
+  static const char* kOptTabNames[4] = {"OPT 1", "OPT 2", "OPT 3", "OPT 4"};
+  static const char* kVendTabNames[4] = {"LAK/Pulse", "Initial", "Step +/-", "Max LAK"};
+  static const char* kOptAdjLabels[4] = {"-5", "-1", "+1", "+5"};
+  static const char* kVendAdjLabels[4] = {"-5K", "-1K", "+1K", "+5K"};
+
+  for (uint8_t i = 0; i < 4; ++i) {
     if (optionTabBtns_[i]) {
       lv_obj_set_style_bg_color(optionTabBtns_[i], lv_color_hex(i == selectedOptionTab_ ? 0x1686C3 : 0x263746), 0);
     }
+    if (optionTabBtnLabels_[i]) {
+      lv_label_set_text(optionTabBtnLabels_[i], isVending ? kVendTabNames[i] : kOptTabNames[i]);
+    }
+    if (optionAdjBtnLabels_[i]) {
+      lv_label_set_text(optionAdjBtnLabels_[i], isVending ? kVendAdjLabels[i] : kOptAdjLabels[i]);
+    }
   }
+
+  uint8_t currentIdx = selectedOptionTab_ < 4 ? selectedOptionTab_ : 0;
+  if (optionCardTitleLabel_) {
+    if (isVending) {
+      static const char* kVendTitles[4] = {
+        "ລາຄາຕໍ່ 1 Pulse (LAK/Pulse):",
+        "ຍອດເງິນເລີ່ມຕົ້ນ (Initial LAK):",
+        "ຂັ້ນເພີ່ມ/ຫຼຸດ (Step LAK):",
+        "ຍອດເງິນສູງສຸດ (Max LAK):"
+      };
+      lv_label_set_text(optionCardTitleLabel_, shapeLaoText(kVendTitles[currentIdx]).c_str());
+    } else if (deviceMode_ == MODE_DRYER) {
+      static const char* kDryerTitles[4] = {
+        "OPT 1 (ເລີ່ມອົບຕູ້ເທິງ #1 IO45) - Pulse:",
+        "OPT 2 (ເລີ່ມອົບຕູ້ລຸ່ມ #2 IO46) - Pulse:",
+        "OPT 3 (ຕໍ່ເວລາຕູ້ເທິງ #1 IO45) - Pulse:",
+        "OPT 4 (ຕໍ່ເວລາຕູ້ລຸ່ມ #2 IO46) - Pulse:"
+      };
+      lv_label_set_text(optionCardTitleLabel_, shapeLaoText(kDryerTitles[currentIdx]).c_str());
+    } else {
+      static const char* kWasherTitles[4] = {
+        "OPT 1 (ນ້ຳເຢັນ Cold) - ຈຳນວນ Pulse:",
+        "OPT 2 (ນ້ຳອຸ່ນ Warm) - ຈຳນວນ Pulse:",
+        "OPT 3 (ນ້ຳຮ້ອນ Hot) - ຈຳນວນ Pulse:",
+        "OPT 4 (ພິເສດ Extra) - ຈຳນວນ Pulse:"
+      };
+      lv_label_set_text(optionCardTitleLabel_, shapeLaoText(kWasherTitles[currentIdx]).c_str());
+    }
+  }
+
   if (optionPulseLabel_ && settings_) {
-    uint8_t currentIdx = selectedOptionTab_ < 3 ? selectedOptionTab_ : 0;
-    lv_label_set_text_fmt(optionPulseLabel_, "%u", settings_->pulseCount[currentIdx]);
+    if (isVending) {
+      uint32_t val = settings_->lakPerPulse;
+      if (currentIdx == 1) val = settings_->vendingInitial;
+      else if (currentIdx == 2) val = settings_->vendingStep;
+      else if (currentIdx == 3) val = settings_->vendingMax;
+      String valStr = numberFormat(val);
+      lv_obj_set_style_text_font(optionPulseLabel_, val >= 100000 ? &lv_font_montserrat_14 : &lv_font_montserrat_20, 0);
+      lv_label_set_text(optionPulseLabel_, valStr.c_str());
+    } else {
+      const uint8_t* targetArr = (deviceMode_ == MODE_DRYER) ? settings_->dryerPulseCount : settings_->pulseCount;
+      lv_obj_set_style_text_font(optionPulseLabel_, &lv_font_montserrat_20, 0);
+      lv_label_set_text_fmt(optionPulseLabel_, "%u", targetArr[currentIdx]);
+    }
+  }
+}
+
+void WasherView::dryerMultMinusEvent(lv_event_t* event) {
+  if (!instance_) return;
+  if (instance_->listener_) instance_->listener_->beep(1);
+  const uint8_t cab = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+  if (cab > 1) return;
+  if (instance_->dryerMult_[cab] > 1) {
+    --instance_->dryerMult_[cab];
+    instance_->refreshDryerCabinetUi(cab, false);
+  }
+}
+
+void WasherView::dryerMultPlusEvent(lv_event_t* event) {
+  if (!instance_) return;
+  if (instance_->listener_) instance_->listener_->beep(1);
+  const uint8_t cab = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+  if (cab > 1) return;
+  if (instance_->dryerMult_[cab] < 10) {
+    ++instance_->dryerMult_[cab];
+    instance_->refreshDryerCabinetUi(cab, false);
+  }
+}
+
+void WasherView::dryerActionEvent(lv_event_t* event) {
+  if (!instance_ || !instance_->listener_) return;
+  const uint8_t cab = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+  if (cab > 1) return;
+  const uint32_t rem = instance_->dryerRemSec_[cab];
+  // 4-Minute Cool-Down Lock (0 < rem <= 240s)
+  if (rem > 0 && rem <= 240) {
+    instance_->listener_->beep(2);
+    return;
+  }
+  instance_->listener_->beep(1);
+  if (rem == 0) {
+    // Start New Dryer Cycle (Option 1 = Upper #1, Option 2 = Lower #2)
+    const uint8_t opt = cab + 1;
+    const uint32_t startPrice = instance_->prices_[cab] > 0 ? instance_->prices_[cab] : 30000;
+    instance_->activeMultiplier_ = 1;
+    instance_->customAmount_ = startPrice;
+    instance_->listener_->onOptionSelectedWithAmount(opt, startPrice, 1);
+  } else {
+    // Extend Running Dryer Cycle (Option 3 = Upper #1, Option 4 = Lower #2)
+    const uint8_t opt = cab + 3;
+    const uint8_t mult = instance_->dryerMult_[cab] < 1 ? 1 : (instance_->dryerMult_[cab] > 10 ? 10 : instance_->dryerMult_[cab]);
+    const uint32_t baseExtPrice = instance_->prices_[cab + 2] > 0 ? instance_->prices_[cab + 2] : 5000;
+    const uint32_t totalAmount = baseExtPrice * mult;
+    instance_->activeMultiplier_ = mult;
+    instance_->customAmount_ = totalAmount;
+    instance_->listener_->onOptionSelectedWithAmount(opt, totalAmount, mult);
+  }
+}
+
+void WasherView::vendingStepEvent(lv_event_t* event) {
+  if (!instance_) return;
+  if (instance_->listener_) instance_->listener_->beep(1);
+  const int dir = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+  const uint32_t step = instance_->effectiveVendingStep();
+  uint32_t minAmt = (instance_->settings_ && instance_->settings_->vendingMin > 0) ? instance_->settings_->vendingMin : step;
+  if (minAmt < step) minAmt = step;
+  uint32_t maxAmt = (instance_->settings_ && instance_->settings_->vendingMax > 0) ? instance_->settings_->vendingMax : 100000;
+  if (maxAmt < minAmt) maxAmt = minAmt;
+  if ((maxAmt % step) != 0) maxAmt = (maxAmt / step) * step;
+  if (maxAmt < minAmt) maxAmt = minAmt;
+  int64_t nextVal = static_cast<int64_t>(instance_->vendingAmount_) + static_cast<int64_t>(dir) * static_cast<int64_t>(step);
+  if (nextVal < static_cast<int64_t>(minAmt)) nextVal = minAmt;
+  if (nextVal > static_cast<int64_t>(maxAmt)) nextVal = maxAmt;
+  instance_->vendingAmount_ = static_cast<uint32_t>(nextVal);
+  instance_->customAmount_ = instance_->vendingAmount_;
+  instance_->refreshVendingUi();
+}
+
+void WasherView::vendingPresetEvent(lv_event_t* event) {
+  if (!instance_) return;
+  if (instance_->listener_) instance_->listener_->beep(1);
+  uint8_t idx = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+  if (idx >= 6) idx = 0;
+  const uint32_t selVal = instance_->vendingPresetVals_[idx];
+  if (selVal > 0) {
+    const uint32_t step = instance_->effectiveVendingStep();
+    uint32_t minAmt = (instance_->settings_ && instance_->settings_->vendingMin > 0) ? instance_->settings_->vendingMin : step;
+    if (minAmt < step) minAmt = step;
+    uint32_t maxAmt = (instance_->settings_ && instance_->settings_->vendingMax > 0) ? instance_->settings_->vendingMax : 100000;
+    if (maxAmt < minAmt) maxAmt = minAmt;
+    if ((maxAmt % step) != 0) maxAmt = (maxAmt / step) * step;
+    if (maxAmt < minAmt) maxAmt = minAmt;
+    uint32_t nextVal = selVal;
+    if (nextVal < minAmt) nextVal = minAmt;
+    if (nextVal > maxAmt) nextVal = maxAmt;
+    instance_->vendingAmount_ = nextVal;
+    instance_->customAmount_ = instance_->vendingAmount_;
+    instance_->refreshVendingUi();
+  }
+}
+
+void WasherView::vendingResetEvent(lv_event_t*) {
+  if (!instance_) return;
+  if (instance_->listener_) instance_->listener_->beep(1);
+  const uint32_t step = instance_->effectiveVendingStep();
+  const uint32_t initAmt = (instance_->settings_ && instance_->settings_->vendingInitial > 0)
+                               ? instance_->settings_->vendingInitial
+                               : step;
+  instance_->vendingAmount_ = initAmt;
+  instance_->customAmount_ = initAmt;
+  instance_->refreshVendingUi();
+}
+
+void WasherView::vendingConfirmEvent(lv_event_t*) {
+  if (!instance_ || !instance_->listener_) return;
+  instance_->listener_->beep(1);
+  instance_->activeMultiplier_ = 1;
+  instance_->customAmount_ = instance_->vendingAmount_;
+  instance_->listener_->onOptionSelectedWithAmount(1, instance_->vendingAmount_, 1);
+}
+
+void WasherView::modeBtnEvent(lv_event_t* event) {
+  if (!instance_ || !instance_->listener_) return;
+  const uint8_t newMode = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+  if (newMode > MODE_VENDING) return;
+  if (!instance_->mqttConnected_) {
+    // Online-Only Mode Switch Lock: block mode change when offline
+    instance_->listener_->beep(2);
+    if (instance_->modeLockLabel_) {
+      lv_label_set_text(instance_->modeLockLabel_, shapeLaoText("ອອບໄລນ໌! ບໍ່ສາມາດປ່ຽນໂໝດໄດ້ (ກະລຸນາຕໍ່ເວັບກ່ອນ)").c_str());
+      lv_obj_set_style_text_color(instance_->modeLockLabel_, lv_color_hex(0xE85D55), 0);
+    }
+    return;
+  }
+  instance_->listener_->beep(1);
+  if (instance_->listener_->onModeChangeRequested(newMode)) {
+    instance_->setDeviceMode(newMode);
+    if (instance_->settings_) {
+      for (uint8_t i = 0; i < 4; ++i) {
+        if (instance_->timeDropdown_[i]) {
+          uint16_t dur = (newMode == MODE_DRYER) ? instance_->settings_->dryerDurationMinutes[i] : instance_->settings_->durationMinutes[i];
+          if (dur < 1) dur = 1;
+          lv_dropdown_set_selected(instance_->timeDropdown_[i], dur - 1);
+        }
+      }
+    }
   }
 }
 
@@ -3561,10 +4987,19 @@ void WasherView::startWifiScan(uint8_t targetProfile) {
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect(false, false);
+  wifi_country_t country = {
+    .cc = "LA",
+    .schan = 1,
+    .nchan = 13,
+    .max_tx_power = 78,
+    .policy = WIFI_COUNTRY_POLICY_MANUAL
+  };
+  esp_wifi_set_country(&country);
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
   WiFi.scanDelete();
   delay(100);
 
-  int16_t status = WiFi.scanNetworks(false, false, false, 150);
+  int16_t status = WiFi.scanNetworks(false, false, false, 200);
   Serial.printf("[WiFiScan] scan completed: %d networks found\n", status);
 
   if (wifiScanSpinner_) lv_obj_add_flag(wifiScanSpinner_, LV_OBJ_FLAG_HIDDEN);
@@ -3621,16 +5056,22 @@ void WasherView::wifiListItemClicked(lv_event_t* event) {
   if (!instance_) return;
   if (instance_->listener_) instance_->listener_->beep(1);
   uintptr_t idx = reinterpret_cast<uintptr_t>(lv_event_get_user_data(event));
+  String selectedSsid = "";
   if (idx < instance_->scannedCount_) {
-    const String& ssid = instance_->scannedSsids_[idx];
+    selectedSsid = instance_->scannedSsids_[idx];
     if (instance_->scanTargetProfile_ == 0 && instance_->wifiSsidInput_) {
-      lv_textarea_set_text(instance_->wifiSsidInput_, ssid.c_str());
+      lv_textarea_set_text(instance_->wifiSsidInput_, selectedSsid.c_str());
+      if (instance_->wifiSwitch_[0]) lv_obj_add_state(instance_->wifiSwitch_[0], LV_STATE_CHECKED);
     } else if (instance_->scanTargetProfile_ == 1 && instance_->wifiSsid2Input_) {
-      lv_textarea_set_text(instance_->wifiSsid2Input_, ssid.c_str());
+      lv_textarea_set_text(instance_->wifiSsid2Input_, selectedSsid.c_str());
+      if (instance_->wifiSwitch_[1]) lv_obj_add_state(instance_->wifiSwitch_[1], LV_STATE_CHECKED);
     }
   }
-  if (instance_->listener_) instance_->listener_->onWifiScanEnded();
+  instance_->scanningActive_ = false;
   instance_->show(Page::Settings);
+  if (!selectedSsid.isEmpty()) {
+    instance_->setWifiStatus(String("ເລືອກ ") + selectedSsid + " ແລ້ວ — ກະລຸນາໃສ່ລະຫັດຜ່ານ ແລ້ວກົດ ເຊື່ອມຕໍ່");
+  }
 }
 
 void WasherView::wifiScanBackClicked(washerui::Object&, void*) {
@@ -3668,6 +5109,7 @@ void WasherView::setActiveWifi(uint8_t profile, bool connected, const String& ss
   if (initialized && lastProfile == profile && lastConnected == connected && lastSsid == ssid && lastIp == ip) {
     return;
   }
+  const bool wasConnected = lastConnected;
   initialized = true;
   lastProfile = profile;
   lastConnected = connected;
@@ -3686,10 +5128,10 @@ void WasherView::setActiveWifi(uint8_t profile, bool connected, const String& ss
   }
   if (wifiStatusLabel_) {
     if (connected && !ssid.isEmpty()) {
-      String text = "ເຊື່ອມຕໍ່: " + (profile == 0 ? String("WiFi 1") : String("WiFi 2")) + " (" + ssid + ")\nIP: " + ip;
+      String text = "ເຊື່ອມຕໍ່: " + (profile == 0 ? String("WiFi 1") : String("WiFi 2")) + " (" + ssid + ") IP: " + ip;
       lv_label_set_text(wifiStatusLabel_, shapeLaoText(text.c_str()).c_str());
       lv_obj_set_style_text_color(wifiStatusLabel_, lv_color_hex(0x20A765), 0);
-    } else {
+    } else if (wasConnected && !connected) {
       lv_label_set_text(wifiStatusLabel_, shapeLaoText("ສະຖານະ: ບໍ່ໄດ້ເຊື່ອມຕໍ່ (Offline)").c_str());
       lv_obj_set_style_text_color(wifiStatusLabel_, lv_color_hex(0xE85D55), 0);
     }
@@ -3762,6 +5204,17 @@ void WasherView::volumeStepEvent(lv_event_t* event) {
 
 void WasherView::wifiConnectEvent(lv_event_t* event) {
   if (!instance_ || !instance_->listener_) return;
+  if (instance_->activeTargetTextArea_ && instance_->keyboardPreviewInput_) {
+    const char* txt = lv_textarea_get_text(instance_->keyboardPreviewInput_);
+    lv_textarea_set_text(instance_->activeTargetTextArea_, txt ? txt : "");
+    if (instance_->keyboard_) lv_obj_add_flag(instance_->keyboard_, LV_OBJ_FLAG_HIDDEN);
+    if (instance_->keyboardPreviewCont_) lv_obj_add_flag(instance_->keyboardPreviewCont_, LV_OBJ_FLAG_HIDDEN);
+    instance_->activeTargetTextArea_ = nullptr;
+  }
+  const uint8_t profile = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+  if (profile < 2 && instance_->wifiSwitch_[profile]) {
+    lv_obj_add_state(instance_->wifiSwitch_[profile], LV_STATE_CHECKED);
+  }
   instance_->settings_->wifiSsid = lv_textarea_get_text(instance_->wifiSsidInput_);
   instance_->settings_->wifiPassword = lv_textarea_get_text(instance_->wifiPasswordInput_);
   instance_->settings_->wifiSsid2 = lv_textarea_get_text(instance_->wifiSsid2Input_);
@@ -3769,8 +5222,6 @@ void WasherView::wifiConnectEvent(lv_event_t* event) {
   if (instance_->wifiSwitch_[0]) instance_->settings_->wifiEnabled1 = lv_obj_has_state(instance_->wifiSwitch_[0], LV_STATE_CHECKED);
   if (instance_->wifiSwitch_[1]) instance_->settings_->wifiEnabled2 = lv_obj_has_state(instance_->wifiSwitch_[1], LV_STATE_CHECKED);
   instance_->settings_->save();
-  instance_->setWifiStatus("WiFi: CONNECTING...");
-  const uint8_t profile = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
   const String& ssid = profile ? instance_->settings_->wifiSsid2 : instance_->settings_->wifiSsid;
   const String& password = profile ? instance_->settings_->wifiPassword2 : instance_->settings_->wifiPassword;
   instance_->listener_->onWifiConnectRequested(profile, ssid, password);
@@ -3802,7 +5253,8 @@ void WasherView::saveSettings() {
   }
   String pin = lv_textarea_get_text(pinInput_);
   pin.trim();
-  if (pin.length() >= 4) settings_->settingsPin = pin;
+  if (pin.length() >= 4 && pin != "1234" && pin != "0000") settings_->settingsPin = pin;
+  else if (settings_->settingsPin.length() < 4 || settings_->settingsPin == "1234" || settings_->settingsPin == "0000") settings_->settingsPin = "8998";
   settings_->wifiSsid = lv_textarea_get_text(wifiSsidInput_);
   settings_->wifiPassword = lv_textarea_get_text(wifiPasswordInput_);
   settings_->wifiSsid2 = lv_textarea_get_text(wifiSsid2Input_);
@@ -3811,8 +5263,12 @@ void WasherView::saveSettings() {
   if (wifiSwitch_[1]) settings_->wifiEnabled2 = lv_obj_has_state(wifiSwitch_[1], LV_STATE_CHECKED);
   settings_->brightness = lv_slider_get_value(brightnessSlider_);
   if (volumeSlider_) settings_->volume = lv_slider_get_value(volumeSlider_);
-  for (uint8_t i = 0; i < 3; ++i) {
-    if (timeDropdown_[i]) settings_->durationMinutes[i] = lv_dropdown_get_selected(timeDropdown_[i]) + 1;
+  for (uint8_t i = 0; i < 4; ++i) {
+    if (timeDropdown_[i]) {
+      uint16_t selDur = lv_dropdown_get_selected(timeDropdown_[i]) + 1;
+      if (deviceMode_ == MODE_DRYER) settings_->dryerDurationMinutes[i] = selDur;
+      else settings_->durationMinutes[i] = selDur;
+    }
   }
   settings_->save();
   washerui::App.brightness(settings_->brightness);
