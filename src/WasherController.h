@@ -51,6 +51,11 @@ class WasherController : public WasherViewListener {
   void clearRuntime();
   void handleOtaRequest(const String& payload);
   void performOtaUpdate(const String& url);
+  void handlePromoMessage(const String& message);
+  void applyParsedPromo(const PromoState& next, const bool slotInPromo[4]);
+  void clearPromoAndRestorePrices();
+  void checkPromoExpiry();
+  void restoreModeFallbackPrices();
   String tidTopic(const String& suffix) const;
   String countdownTopic(uint8_t option) const;
 
@@ -61,6 +66,7 @@ class WasherController : public WasherViewListener {
 
   uint32_t prices_[4] = {10000, 20000, 30000, 5000};
   bool optionOffline_[4] = {false, false, false, false};
+  PromoState promoState_{};
   bool isOffline_ = false;
   bool adminDisabled_ = false;
   uint8_t selectedOption_ = 0;

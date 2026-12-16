@@ -4,7 +4,7 @@
 
 namespace config {
 
-constexpr char FirmwareVersion[] = "v2.4";
+constexpr char FirmwareVersion[] = "v2.6";
 
 constexpr char MqttHost[] = "mqtt.elephant-lao.com";
 constexpr uint16_t MqttPort = 1883;

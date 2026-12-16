@@ -37,6 +37,7 @@ class WasherView {
   void setCustomAmount(uint32_t amount);
   void setSuccessText(const char* text);
   void setPrice(uint8_t option, uint32_t price);
+  void setPromo(const PromoState& promo);
   void setSelectBankOption(uint8_t option);
   void setSelectedBank(const char* bankCode);
   void setQrCode(const String& payload);
@@ -59,6 +60,7 @@ class WasherView {
  private:
   static WasherView* instance_;
   static void optionClicked(washerui::Object&, void* context);
+  static void homePromoBarClicked(lv_event_t* event);
   static void priceCardClicked(lv_event_t* event);
   static void bankCardClicked(lv_event_t* event);
   static void backClicked(washerui::Object&, void* context);
@@ -86,6 +88,8 @@ class WasherView {
   static void dryerMultMinusEvent(lv_event_t* event);
   static void dryerMultPlusEvent(lv_event_t* event);
   static void dryerActionEvent(lv_event_t* event);
+  static void singleDryerMultEvent(lv_event_t* event);
+  static void singleDryerActionEvent(lv_event_t* event);
   static void vendingStepEvent(lv_event_t* event);
   static void vendingPresetEvent(lv_event_t* event);
   static void vendingResetEvent(lv_event_t* event);
@@ -94,12 +98,17 @@ class WasherView {
   void updateOptionTabDisplay();
   void updatePulseTimingDisplay();
   void updateModeSelectorUi();
+  void refreshTimerTabUi();
 
   void buildPages();
   void buildDryerGroup();
+  void buildSingleDryerGroup();
   void buildVendingGroup();
   void refreshSelectModeLayout();
   void refreshDryerCabinetUi(uint8_t cabIdx, bool forceFull = false);
+  void refreshSingleDryerUi(bool forceFull = false);
+  void refreshWasherPriceCard(uint8_t idx);
+  void refreshPromoUi();
   uint32_t effectiveVendingStep() const;
   void refreshVendingUi();
   void buildSelectBankPage();
@@ -135,6 +144,7 @@ class WasherView {
   uint8_t pinFailCount_ = 0;
   uint32_t pinLockoutUntilMs_ = 0;
   uint32_t prices_[4] = {10000, 20000, 30000, 5000};
+  PromoState promoState_{};
   uint32_t customAmount_ = 10000;
   uint8_t activeMultiplier_ = 1;
 
@@ -143,6 +153,10 @@ class WasherView {
   washerui::Button settingsButton_{LV_SYMBOL_SETTINGS};
   lv_obj_t* homeClockPill_ = nullptr;
   lv_obj_t* homeClockLabel_ = nullptr;
+  lv_obj_t* homePromoBar_ = nullptr;
+  lv_obj_t* homePromoBadge_ = nullptr;
+  lv_obj_t* homePromoBadgeLabel_ = nullptr;
+  lv_obj_t* homePromoText_ = nullptr;
   uint32_t nextClockUpdateAt_ = 0;
   lv_obj_t* wifiCont_ = nullptr;
   lv_obj_t* wifiDot_ = nullptr;
@@ -161,12 +175,19 @@ class WasherView {
   washerui::Rect select_;
   washerui::Label selectTitle_{"ເລືອກຈ່າຍເງິນຕາມອຸນຫະພູມທີ່ເລືອກ"};
   washerui::Label selectSubTitle_{"Choose payment by temperature"};
+  lv_obj_t* selectPromoPill_ = nullptr;
+  lv_obj_t* selectPromoBadge_ = nullptr;
+  lv_obj_t* selectPromoBadgeLabel_ = nullptr;
+  lv_obj_t* selectPromoText_ = nullptr;
   lv_obj_t* selectDivider_ = nullptr;
   lv_obj_t* selectTimerPill_ = nullptr;
   lv_obj_t* selectTimerLabel_ = nullptr;
   washerui::Button optionButtons_[3];
   washerui::Label priceLabels_[3];
   lv_obj_t* priceCards_[3] = {};
+  lv_obj_t* priceRibbonLabels_[3] = {};
+  lv_obj_t* washerPromoBadge_[3] = {};
+  lv_obj_t* washerPromoBadgeLabel_[3] = {};
   washerui::Button selectBack_{LV_SYMBOL_LEFT};
 
   // Dual Dryer Group (MODE_DRYER: Upper #1 IO45 & Lower #2 IO46 — Style 2 Red & Yellow Theme)
@@ -191,10 +212,42 @@ class WasherView {
   lv_obj_t* dryerActionBtn_[2] = {};
   lv_obj_t* dryerActionTitle_[2] = {};
   lv_obj_t* dryerActionPrice_[2] = {};
+  lv_obj_t* dryerActionOrigPrice_[2] = {};
+  lv_obj_t* dryerPromoBadge_[2] = {};
+  lv_obj_t* dryerPromoBadgeLabel_[2] = {};
   lv_obj_t* dryerActionPayBadge_[2] = {};
   uint32_t dryerRemSec_[2] = {0, 0};
   uint8_t dryerMult_[2] = {1, 1};
   uint8_t dryerLastState_[2] = {0xFF, 0xFF};
+
+  // Single Dryer Group (MODE_SINGLE_DRYER: 1-Cabinet Dashboard on IO45)
+  lv_obj_t* singleDryerGroup_ = nullptr;
+  lv_obj_t* singleDryerCard_ = nullptr;
+  lv_obj_t* singleDryerNumBadge_ = nullptr;
+  lv_obj_t* singleDryerNumLabel_ = nullptr;
+  lv_obj_t* singleDryerStatusPill_ = nullptr;
+  lv_obj_t* singleDryerStatusLabel_ = nullptr;
+  lv_obj_t* singleDryerReadoutBox_ = nullptr;
+  lv_obj_t* singleDryerIconRing_ = nullptr;
+  lv_obj_t* singleDryerIconLabel_ = nullptr;
+  lv_obj_t* singleDryerMainLabel_ = nullptr;
+  lv_obj_t* singleDryerSubLabel_ = nullptr;
+  lv_obj_t* singleDryerPromoBadge_ = nullptr;
+  lv_obj_t* singleDryerPromoBadgeLabel_ = nullptr;
+  lv_obj_t* singleDryerOrigPriceLabel_ = nullptr;
+  lv_obj_t* singleDryerReadyStrip_ = nullptr;
+  lv_obj_t* singleDryerReadyLabel_ = nullptr;
+  lv_obj_t* singleDryerMultRow_ = nullptr;
+  lv_obj_t* singleDryerMultMinusBtn_ = nullptr;
+  lv_obj_t* singleDryerMultPlusBtn_ = nullptr;
+  lv_obj_t* singleDryerMultLabel_ = nullptr;
+  lv_obj_t* singleDryerActionShadow_ = nullptr;
+  lv_obj_t* singleDryerActionBtn_ = nullptr;
+  lv_obj_t* singleDryerActionTitle_ = nullptr;
+  lv_obj_t* singleDryerActionPrice_ = nullptr;
+  lv_obj_t* singleDryerActionOrigPrice_ = nullptr;
+  lv_obj_t* singleDryerActionPayBadge_ = nullptr;
+  uint8_t singleDryerLastState_ = 0xFF;
 
   // Vending Custom Amount Group (MODE_VENDING: +/- Amount & Quick Presets)
   lv_obj_t* vendingGroup_ = nullptr;
@@ -203,6 +256,11 @@ class WasherView {
   lv_obj_t* vendingPlusBtn_ = nullptr;
   lv_obj_t* vendingAmountBox_ = nullptr;
   lv_obj_t* vendingAmountLabel_ = nullptr;
+  lv_obj_t* vendingUnitLabel_ = nullptr;
+  lv_obj_t* vendingPromoPayBox_ = nullptr;
+  lv_obj_t* vendingPromoBadge_ = nullptr;
+  lv_obj_t* vendingPromoBadgeLabel_ = nullptr;
+  lv_obj_t* vendingPromoPayLabel_ = nullptr;
   lv_obj_t* vendingPresetBtns_[6] = {};
   lv_obj_t* vendingPresetLabels_[6] = {};
   uint32_t vendingPresetVals_[6] = {5000, 10000, 15000, 25000, 50000, 100000};
@@ -232,6 +290,10 @@ class WasherView {
   lv_obj_t* qrCode_ = nullptr;
   lv_obj_t* qrBottomBar_ = nullptr;
   washerui::Label qrInfoLabel_;
+  lv_obj_t* qrPromoBadge_ = nullptr;
+  lv_obj_t* qrPromoBadgeLabel_ = nullptr;
+  lv_obj_t* qrPromoSavePill_ = nullptr;
+  lv_obj_t* qrPromoSaveLabel_ = nullptr;
   lv_obj_t* qrLoadingBox_ = nullptr;
   lv_obj_t* qrLoadingHalo_ = nullptr;
   lv_obj_t* qrLoadingArc_ = nullptr;
@@ -336,7 +398,7 @@ class WasherView {
   lv_obj_t* brightnessValue_ = nullptr;
   lv_obj_t* volumeSlider_ = nullptr;
   lv_obj_t* volumeValue_ = nullptr;
-  lv_obj_t* modeBtns_[3] = {};
+  lv_obj_t* modeBtns_[4] = {};
   lv_obj_t* modeLockLabel_ = nullptr;
   uint8_t selectedOptionTab_ = 0;
   lv_obj_t* optionTabBtns_[4] = {};
@@ -348,6 +410,7 @@ class WasherView {
   lv_obj_t* pulseOffValLabel_ = nullptr;
   lv_obj_t* pulseFreqLabel_ = nullptr;
   lv_obj_t* timeDropdown_[4] = {};
+  lv_obj_t* timerRowOptLabels_[4] = {};
   lv_obj_t* keyboard_ = nullptr;
   lv_obj_t* keyboardPreviewCont_ = nullptr;
   lv_obj_t* keyboardPreviewTitle_ = nullptr;

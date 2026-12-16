@@ -31,7 +31,7 @@ struct RelayJob {
 };
 
 constexpr uint32_t kRtcWashMagic = 0x5741534AU; // 'WASJ' v3 with dual dryer + replay protection
-constexpr char kFirmwareVersion[] = "3.5-v2.5";
+constexpr char kFirmwareVersion[] = "3.5-v2.6";
 RTC_NOINIT_ATTR RtcWashState s_rtcWashState;
 
 bool isDuplicateBillId(const String& billId) {
@@ -182,6 +182,58 @@ void startWifiCompatStage(uint8_t stageStep, const String& rawSsid, const String
   esp_wifi_connect();
 }
 
+void parsePromoJsonObject(JsonObject obj, PromoState& out, bool slotInPromo[4]) {
+  out.clear();
+  for (uint8_t i = 0; i < 4; ++i) slotInPromo[i] = false;
+
+  const bool isActive = obj["active"] | false;
+  if (!isActive) return;
+
+  out.active = true;
+  out.promoId = obj["id"] | 0U;
+  out.showBanner = obj["show_banner"] | true;
+  out.endTs = obj["end_ts"] | 0U;
+
+  String themeStr = String(obj["theme"] | "amber");
+  themeStr.trim();
+  themeStr.toLowerCase();
+  if (themeStr == "red") out.themeId = PROMO_THEME_RED;
+  else if (themeStr == "emerald" || themeStr == "green") out.themeId = PROMO_THEME_EMERALD;
+  else if (themeStr == "purple" || themeStr == "violet") out.themeId = PROMO_THEME_PURPLE;
+  else out.themeId = PROMO_THEME_AMBER;
+
+  String dtypeStr = String(obj["dtype"] | "");
+  dtypeStr.trim();
+  dtypeStr.toLowerCase();
+  if (dtypeStr == "percent") out.dtype = PROMO_PERCENT;
+  else if (dtypeStr == "fixed") out.dtype = PROMO_FIXED;
+  else out.dtype = PROMO_NONE;
+
+  out.dval = obj["dval"] | 0.0;
+  out.minPrice = obj["min_p"] | 1000;
+
+  const char* badgeIn = obj["badge"] | "";
+  strncpy(out.badge, badgeIn, sizeof(out.badge) - 1);
+  out.badge[sizeof(out.badge) - 1] = '\0';
+
+  const char* textIn = obj["text"] | "";
+  strncpy(out.text, textIn, sizeof(out.text) - 1);
+  out.text[sizeof(out.text) - 1] = '\0';
+
+  if (obj["opts"].is<JsonArray>()) {
+    JsonArray opts = obj["opts"].as<JsonArray>();
+    for (JsonVariant v : opts) {
+      const uint8_t s = v["s"] | 0;
+      if (s >= 1 && s <= 4) {
+        const uint8_t idx = s - 1;
+        out.basePrice[idx] = v["b"] | 0U;
+        out.promoPrice[idx] = v["p"] | 0U;
+        slotInPromo[idx] = true;
+      }
+    }
+  }
+}
+
 } // namespace
 
 WasherController* WasherController::instance_ = nullptr;
@@ -191,7 +243,7 @@ WasherController::WasherController(AppSettings& settings, WasherView& view)
 
 void WasherController::begin() {
   instance_ = this;
-  // Lock both IO45 (Upper #1 / Washer / Vending) and IO46 (Lower #2) LOW as dedicated digital outputs.
+  // Lock both IO45 (Upper #1 / Washer / Vending / Single Dryer) and IO46 (Lower #2) LOW as dedicated digital outputs.
   // Audio plays exclusively via the onboard ES8311 I2S Codec + FM8002E PA Speaker.
   pinMode(config::RelayPin, OUTPUT);
   digitalWrite(config::RelayPin, LOW);
@@ -218,12 +270,16 @@ void WasherController::begin() {
 
   wifiClient_.setTimeout(2);
   mqtt_.setServer(settings_.mqttHost.c_str(), settings_.mqttPort);
-  mqtt_.setBufferSize(1024);
+  mqtt_.setBufferSize(2048);
   mqtt_.setKeepAlive(30);
   mqtt_.setSocketTimeout(2);
   mqtt_.setCallback(mqttThunk);
   view_.setDeviceMode(settings_.deviceMode);
   loadRuntime();
+  if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    dryerRemSec_[1] = 0;
+    s_rtcWashState.dryerRemSec[1] = 0;
+  }
   view_.setDryerRemaining(0, dryerRemSec_[0]);
   view_.setDryerRemaining(1, dryerRemSec_[1]);
 
@@ -236,6 +292,11 @@ void WasherController::begin() {
                   static_cast<unsigned long>(dryerRemSec_[0]), static_cast<unsigned long>(dryerRemSec_[1]));
     nextDryerTickAt_ = millis() + 1000;
     view_.show(Page::Select);
+  } else if (settings_.deviceMode == MODE_SINGLE_DRYER && dryerRemSec_[0] > 0) {
+    Serial.printf("[RESTORE] Resuming single dryer after power loss: cab1=%lu s\n",
+                  static_cast<unsigned long>(dryerRemSec_[0]));
+    nextDryerTickAt_ = millis() + 1000;
+    view_.show(Page::Select);
   } else {
     clearRuntime();
     view_.show(Page::Home);
@@ -243,6 +304,9 @@ void WasherController::begin() {
 }
 
 bool WasherController::isAnyMachineActive() const {
+  if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    return dryerRemSec_[0] > 0;
+  }
   return activeOption_ != 0 || dryerRemSec_[0] > 0 || dryerRemSec_[1] > 0;
 }
 
@@ -349,7 +413,7 @@ void WasherController::update() {
     qrCountdownStarted_ = false;
   }
 
-  // Non-washer payment transition (Dryer & Vending modes):
+  // Non-washer payment transition (Dryer, Single Dryer & Vending modes):
   // Show Page::PaymentSuccess ONCE after credit transfer completes, then return to Select/Home.
   if (nonWashPaymentUntil_ && now >= nonWashPaymentUntil_) {
     nonWashPaymentUntil_ = 0;
@@ -358,7 +422,8 @@ void WasherController::update() {
   }
   if (!nonWashPaymentUntil_ && nonWashPaymentSuccessUntil_ && now >= nonWashPaymentSuccessUntil_) {
     nonWashPaymentSuccessUntil_ = 0;
-    if (returnToSelectAfterSuccess_ && settings_.deviceMode == MODE_DRYER) {
+    if (returnToSelectAfterSuccess_ &&
+        (settings_.deviceMode == MODE_DRYER || settings_.deviceMode == MODE_SINGLE_DRYER)) {
       returnToSelectAfterSuccess_ = false;
       view_.show(Page::Select);
       pageTimeoutAt_ = now + config::PageTimeoutMs;
@@ -405,15 +470,17 @@ void WasherController::update() {
     if (remainingSeconds_ == 0) finishWash();
   }
 
-  // Dual Dryer independent 1s countdown loop (Upper #1 = dryerRemSec_[0], Lower #2 = dryerRemSec_[1])
-  if ((dryerRemSec_[0] > 0 || dryerRemSec_[1] > 0) && now >= nextDryerTickAt_) {
+  // Dryer independent 1s countdown loop (Dual: cab 0 & 1; Single Dryer: cab 0 ONLY)
+  const uint8_t maxDryerCab = (settings_.deviceMode == MODE_SINGLE_DRYER) ? 1 : 2;
+  const bool hasDryerRem = (dryerRemSec_[0] > 0) || (maxDryerCab > 1 && dryerRemSec_[1] > 0);
+  if (hasDryerRem && now >= nextDryerTickAt_) {
     if (nextDryerTickAt_ == 0 || (now - nextDryerTickAt_ > 2000U)) {
       nextDryerTickAt_ = now + 1000U;
     } else {
       nextDryerTickAt_ += 1000U;
     }
     bool needSave = false;
-    for (uint8_t cab = 0; cab < 2; ++cab) {
+    for (uint8_t cab = 0; cab < maxDryerCab; ++cab) {
       if (dryerRemSec_[cab] > 0) {
         --dryerRemSec_[cab];
         view_.setDryerRemaining(cab, dryerRemSec_[cab]);
@@ -442,7 +509,8 @@ void WasherController::update() {
   if (successUntil_ && now >= successUntil_) {
     successUntil_ = 0;
     view_.hideResetPopup();
-    if (returnToSelectAfterSuccess_ && settings_.deviceMode == MODE_DRYER) {
+    if (returnToSelectAfterSuccess_ &&
+        (settings_.deviceMode == MODE_DRYER || settings_.deviceMode == MODE_SINGLE_DRYER)) {
       returnToSelectAfterSuccess_ = false;
       view_.show(Page::Select);
       pageTimeoutAt_ = now + config::PageTimeoutMs;
@@ -455,6 +523,8 @@ void WasherController::update() {
       lastFinishedOption_ = 0;
     }
   }
+
+  checkPromoExpiry();
 }
 
 void WasherController::onOptionSelected(uint8_t option) {
@@ -462,6 +532,9 @@ void WasherController::onOptionSelected(uint8_t option) {
   uint32_t price = prices_[option - 1];
   if (settings_.deviceMode == MODE_DRYER && price == 0) {
     price = (option <= 2) ? 30000 : 5000;
+  } else if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    if (option > 2) return;
+    if (price == 0) price = (option == 1) ? 30000 : 5000;
   }
   onOptionSelectedWithAmount(option, price, 1);
 }
@@ -483,6 +556,15 @@ void WasherController::onOptionSelectedWithAmount(uint8_t option, uint32_t amoun
       return;
     }
   }
+  if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    if (option > 2) return;
+    if (option == 2 && dryerRemSec_[0] > 0 && dryerRemSec_[0] <= 240U) {
+      Serial.printf("[SINGLE DRYER COOLDOWN] Rejecting option 2: cabinet #1 in 4-min cool-down (%lu s)\n",
+                    static_cast<unsigned long>(dryerRemSec_[0]));
+      beep(2);
+      return;
+    }
+  }
   if (settings_.deviceMode == MODE_WASHER && (optionOffline_[option - 1] || amount == 0)) {
     Serial.printf("[FLOW] Option %u is offline or price is 0, cannot select\n", option);
     beep(1);
@@ -490,7 +572,13 @@ void WasherController::onOptionSelectedWithAmount(uint8_t option, uint32_t amoun
   }
   selectedOption_ = option;
   selectedMultiplier_ = (multiplier < 1) ? 1 : (multiplier > 10 ? 10 : multiplier);
-  selectedAmount_ = (amount > 0) ? amount : ((prices_[option - 1] > 0) ? prices_[option - 1] : 10000);
+  uint32_t fallbackPrice = 10000;
+  if (settings_.deviceMode == MODE_DRYER) {
+    fallbackPrice = (option <= 2) ? 30000 : 5000;
+  } else if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    fallbackPrice = (option == 1) ? 30000 : 5000;
+  }
+  selectedAmount_ = (amount > 0) ? amount : ((prices_[option - 1] > 0) ? prices_[option - 1] : fallbackPrice);
   qrCountdownStarted_ = false;
   if (settings_.deviceMode == MODE_WASHER) {
     view_.setPrice(option, selectedAmount_);
@@ -511,10 +599,20 @@ void WasherController::onOptionSelectedWithAmount(uint8_t option, uint32_t amoun
 }
 
 bool WasherController::onModeChangeRequested(uint8_t newMode) {
-  if (newMode > MODE_VENDING) return false;
+  if (newMode > MODE_SINGLE_DRYER) return false;
   if (!mqtt_.connected()) {
     Serial.println("[MODE] Offline: mode switch blocked until connected to server");
     return false;
+  }
+  if (newMode == MODE_SINGLE_DRYER) {
+    const bool hadCab2 = (dryerRemSec_[1] > 0);
+    dryerRemSec_[1] = 0;
+    s_rtcWashState.dryerRemSec[1] = 0;
+    view_.setDryerRemaining(1, 0);
+    if (hadCab2) {
+      saveRuntime();
+      publish(countdownTopic(2), "{\"current_page\":0,\"countdown\":0}", true);
+    }
   }
   settings_.saveDeviceMode(newMode);
   view_.setDeviceMode(newMode);
@@ -606,6 +704,7 @@ void WasherController::onSettingsSaved() {
 
 void WasherController::onRelayTest(uint8_t option, uint8_t pulseCount) {
   uint8_t targetPin = config::RelayPin;
+  // MODE_SINGLE_DRYER ALWAYS drives config::RelayPin (IO45) — NEVER IO46.
   if (settings_.deviceMode == MODE_DRYER && (option == 2 || option == 4)) {
     targetPin = config::RelayPin2;
   }
@@ -650,6 +749,11 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
     return;
   }
 
+  if (topic == tidTopic("/promo") || topic == settings_.terminalId + "/promo") {
+    handlePromoMessage(message);
+    return;
+  }
+
   if (topic == tidTopic("/dryer_no") || topic == settings_.terminalId + "/dryer_no") {
     const int commaIdx = message.indexOf(',');
     String n1 = (commaIdx >= 0) ? message.substring(0, commaIdx) : message;
@@ -664,6 +768,16 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
   if (topic == tidTopic("/mode") || topic == settings_.terminalId + "/mode") {
     const uint8_t newMode = AppSettings::parseModeString(message, settings_.deviceMode);
     if (settings_.deviceMode != newMode) {
+      if (newMode == MODE_SINGLE_DRYER) {
+        const bool hadCab2 = (dryerRemSec_[1] > 0);
+        dryerRemSec_[1] = 0;
+        s_rtcWashState.dryerRemSec[1] = 0;
+        view_.setDryerRemaining(1, 0);
+        if (hadCab2) {
+          saveRuntime();
+          publish(countdownTopic(2), "{\"current_page\":0,\"countdown\":0}", true);
+        }
+      }
       settings_.saveDeviceMode(newMode);
       view_.setDeviceMode(newMode);
       const String modeStr = settings_.modeString();
@@ -686,10 +800,23 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
         if (!qrStr.isEmpty()) view_.setQrCode(qrStr);
       } else if (action == "remote_cmd") {
         const String cmd = doc["command"] | "";
-        if (cmd == "mode_washer" || cmd == "mode_dryer" || cmd == "mode_vending") {
-          const uint8_t m = (cmd == "mode_dryer") ? MODE_DRYER : ((cmd == "mode_vending") ? MODE_VENDING : MODE_WASHER);
+        if (cmd == "mode_washer" || cmd == "mode_dryer" || cmd == "mode_vending" || cmd == "mode_single_dryer") {
+          uint8_t m = MODE_WASHER;
+          if (cmd == "mode_dryer") m = MODE_DRYER;
+          else if (cmd == "mode_vending") m = MODE_VENDING;
+          else if (cmd == "mode_single_dryer") m = MODE_SINGLE_DRYER;
           const bool modeChanged = (settings_.deviceMode != m);
           if (modeChanged) {
+            if (m == MODE_SINGLE_DRYER) {
+              const bool hadCab2 = (dryerRemSec_[1] > 0);
+              dryerRemSec_[1] = 0;
+              s_rtcWashState.dryerRemSec[1] = 0;
+              view_.setDryerRemaining(1, 0);
+              if (hadCab2) {
+                saveRuntime();
+                publish(countdownTopic(2), "{\"current_page\":0,\"countdown\":0}", true);
+              }
+            }
             settings_.saveDeviceMode(m);
           }
           if (!doc["dryer1_no"].isNull() || !doc["dryer2_no"].isNull()) {
@@ -716,20 +843,27 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
             publish("tid/status", settings_.terminalId + "/mode/" + modeStr);
             publish(settings_.terminalId + "/mode/" + modeStr, modeStr);
           }
+        } else if (cmd == "promo_sync") {
+          PromoState parsed{};
+          bool slotInPromo[4] = {false, false, false, false};
+          if (doc["promo"].is<JsonObject>()) {
+            parsePromoJsonObject(doc["promo"].as<JsonObject>(), parsed, slotInPromo);
+          } else {
+            parsePromoJsonObject(doc.as<JsonObject>(), parsed, slotInPromo);
+          }
+          applyParsedPromo(parsed, slotInPromo);
         } else if (cmd == "stop_dryer_1") {
           stopDryerCabinet(0, true);
         } else if (cmd == "stop_dryer_2") {
-          stopDryerCabinet(1, true);
+          if (settings_.deviceMode != MODE_SINGLE_DRYER) {
+            stopDryerCabinet(1, true);
+          }
         } else if (cmd == "stop" || cmd == "reset") {
           stopWash(true);
         } else if (cmd == "enable" || cmd == "online") {
           adminDisabled_ = false;
           isOffline_ = false;
-          optionOffline_[0] = optionOffline_[1] = optionOffline_[2] = optionOffline_[3] = false;
-          for (uint8_t i = 0; i < 4; ++i) {
-            if (prices_[i] == 0) prices_[i] = (i == 0) ? 10000 : ((i == 1) ? 20000 : ((i == 2) ? 30000 : 5000));
-            view_.setPrice(i + 1, prices_[i]);
-          }
+          restoreModeFallbackPrices();
           if (!isAnyMachineActive() && view_.page() != Page::Settings && view_.page() != Page::Pin && view_.page() != Page::WifiScan) {
             view_.show(Page::Home);
           }
@@ -755,7 +889,8 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
           const int32_t rssi = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : -100;
           publish("tid/status", settings_.terminalId + "/connected/" + String(rssi) + "/" + kFirmwareVersion + "/" + settings_.modeString());
           if (activeOption_) publishCountdown();
-          for (uint8_t cab = 0; cab < 2; ++cab) {
+          const uint8_t maxCab = (settings_.deviceMode == MODE_SINGLE_DRYER) ? 1 : 2;
+          for (uint8_t cab = 0; cab < maxCab; ++cab) {
             if (dryerRemSec_[cab] > 0) publishDryerCountdown(cab);
           }
         } else if (cmd == "ota_update") {
@@ -869,6 +1004,7 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
       if (message.equalsIgnoreCase("offline")) {
         prices_[option - 1] = 0;
         optionOffline_[option - 1] = true;
+        view_.setPrice(option, 0);
         Serial.printf("[PRICE] Option %u is OFFLINE\n", option);
         if (option == 1 || (optionOffline_[0] && optionOffline_[1] && optionOffline_[2])) {
           isOffline_ = true;
@@ -925,11 +1061,7 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
     if (message == "online" || message == "enable") {
       adminDisabled_ = false;
       isOffline_ = false;
-      optionOffline_[0] = optionOffline_[1] = optionOffline_[2] = optionOffline_[3] = false;
-      for (uint8_t i = 0; i < 4; ++i) {
-        if (prices_[i] == 0) prices_[i] = (i == 0) ? 10000 : ((i == 1) ? 20000 : ((i == 2) ? 30000 : 5000));
-        view_.setPrice(i + 1, prices_[i]);
-      }
+      restoreModeFallbackPrices();
       if (!isAnyMachineActive() && view_.page() != Page::Settings && view_.page() != Page::Pin && view_.page() != Page::WifiScan) {
         view_.show(Page::Home);
       }
@@ -956,7 +1088,8 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
       if (activeOption_) {
         publishCountdown();
       }
-      for (uint8_t cab = 0; cab < 2; ++cab) {
+      const uint8_t maxCab = (settings_.deviceMode == MODE_SINGLE_DRYER) ? 1 : 2;
+      for (uint8_t cab = 0; cab < maxCab; ++cab) {
         if (dryerRemSec_[cab] > 0) publishDryerCountdown(cab);
       }
     }
@@ -964,7 +1097,9 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
       stopDryerCabinet(0, true);
     }
     else if (message == "stop_2") {
-      stopDryerCabinet(1, true);
+      if (settings_.deviceMode != MODE_SINGLE_DRYER) {
+        stopDryerCabinet(1, true);
+      }
     }
     else if (message == "stop") {
       stopWash(true);
@@ -1038,6 +1173,14 @@ void WasherController::reconnectMqtt() {
         publish(countdownTopic(cab + 1), "{\"current_page\":0,\"countdown\":0}", true);
       }
     }
+  } else if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    if (dryerRemSec_[0] > 0) {
+      publish("tid/status", settings_.terminalId + "/started/option1");
+      publishDryerCountdown(0);
+    } else {
+      publish(countdownTopic(1), "{\"current_page\":0,\"countdown\":0}", true);
+    }
+    publish(countdownTopic(2), "{\"current_page\":0,\"countdown\":0}", true);
   } else if (activeOption_) {
     publish("tid/status", settings_.terminalId + "/started/option" + String(activeOption_));
     publishCountdown();
@@ -1052,6 +1195,7 @@ void WasherController::subscribeTopics() {
   mqtt_.subscribe(tidTopic("/#").c_str());
   mqtt_.subscribe((settings_.terminalId + "/gateway").c_str());
   mqtt_.subscribe((settings_.terminalId + "/mode").c_str());
+  mqtt_.subscribe((settings_.terminalId + "/promo").c_str());
   mqtt_.subscribe((settings_.terminalId + "/dryer_no").c_str());
   mqtt_.subscribe((settings_.terminalId + "/start_test").c_str());
   mqtt_.subscribe((settings_.terminalId + "/ota").c_str());
@@ -1067,9 +1211,16 @@ void WasherController::publish(const String& topic, const String& message, bool 
 }
 
 void WasherController::publishConfiguration() {
-  const uint8_t* pArr = (settings_.deviceMode == MODE_DRYER) ? settings_.dryerPulseCount : settings_.pulseCount;
-  for (uint8_t i = 0; i < 4; ++i) {
-    publish(settings_.terminalId + "/pulse/value" + String(i + 1), String(pArr[i]), true);
+  if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    publish(settings_.terminalId + "/pulse/value1", String(settings_.singleDryerPulseCount[0]), true);
+    publish(settings_.terminalId + "/pulse/value2", String(settings_.singleDryerPulseCount[1]), true);
+    publish(settings_.terminalId + "/pulse/value3", "0", true);
+    publish(settings_.terminalId + "/pulse/value4", "0", true);
+  } else {
+    const uint8_t* pArr = (settings_.deviceMode == MODE_DRYER) ? settings_.dryerPulseCount : settings_.pulseCount;
+    for (uint8_t i = 0; i < 4; ++i) {
+      publish(settings_.terminalId + "/pulse/value" + String(i + 1), String(pArr[i]), true);
+    }
   }
   const uint32_t lpp = settings_.lakPerPulse > 0 ? settings_.lakPerPulse : 1000;
   uint32_t vStep = settings_.vendingStep > 0 ? settings_.vendingStep : lpp;
@@ -1089,6 +1240,125 @@ void WasherController::publishConfiguration() {
   publish(settings_.terminalId + "/pulse/vending_config", vendJson, true);
 }
 
+void WasherController::handlePromoMessage(const String& message) {
+  JsonDocument doc;
+  if (deserializeJson(doc, message) != DeserializationError::Ok) {
+    Serial.println("[PROMO] Failed to parse promo JSON payload");
+    return;
+  }
+  PromoState parsed{};
+  bool slotInPromo[4] = {false, false, false, false};
+  parsePromoJsonObject(doc.as<JsonObject>(), parsed, slotInPromo);
+  applyParsedPromo(parsed, slotInPromo);
+}
+
+void WasherController::applyParsedPromo(const PromoState& next, const bool slotInPromo[4]) {
+  // Never modify adminDisabled_/isOffline_ or leave Page::Pause on promo updates,
+  // and never write NVS Flash (RAM-only PromoState).
+  if (!next.active) {
+    clearPromoAndRestorePrices();
+    Serial.println("[PROMO] Cleared active promotion");
+    return;
+  }
+
+  if (next.endTs > 0) {
+    const time_t nowEpoch = time(nullptr);
+    if (nowEpoch >= 1700000000 && nowEpoch >= static_cast<time_t>(next.endTs)) {
+      Serial.printf("[PROMO] Ignoring already-expired promo id=%lu (now=%ld >= end=%lu)\n",
+                    static_cast<unsigned long>(next.promoId),
+                    static_cast<long>(nowEpoch),
+                    static_cast<unsigned long>(next.endTs));
+      clearPromoAndRestorePrices();
+      return;
+    }
+  }
+
+  uint32_t prevBase[4] = {0, 0, 0, 0};
+  if (promoState_.active) {
+    for (uint8_t i = 0; i < 4; ++i) prevBase[i] = promoState_.basePrice[i];
+  }
+
+  promoState_ = next;
+  view_.setPromo(promoState_);
+
+  for (uint8_t i = 0; i < 4; ++i) {
+    if (optionOffline_[i]) continue;
+    if (slotInPromo[i] && promoState_.promoPrice[i] > 0) {
+      prices_[i] = promoState_.promoPrice[i];
+      view_.setPrice(i + 1, prices_[i]);
+    } else if (!slotInPromo[i] && prevBase[i] > 0) {
+      prices_[i] = prevBase[i];
+      view_.setPrice(i + 1, prices_[i]);
+    }
+  }
+
+  Serial.printf("[PROMO] Applied id=%lu banner=%u theme=%u dtype=%u dval=%.2f min=%ld end=%lu badge='%s'\n",
+                static_cast<unsigned long>(promoState_.promoId),
+                promoState_.showBanner ? 1U : 0U,
+                static_cast<unsigned>(promoState_.themeId),
+                static_cast<unsigned>(promoState_.dtype),
+                promoState_.dval,
+                static_cast<long>(promoState_.minPrice),
+                static_cast<unsigned long>(promoState_.endTs),
+                promoState_.badge);
+}
+
+void WasherController::clearPromoAndRestorePrices() {
+  uint32_t restored[4] = {0, 0, 0, 0};
+  if (promoState_.active) {
+    for (uint8_t i = 0; i < 4; ++i) {
+      restored[i] = promoState_.basePrice[i];
+    }
+  }
+  promoState_.clear();
+  view_.setPromo(promoState_);
+  for (uint8_t i = 0; i < 4; ++i) {
+    if (restored[i] > 0 && !optionOffline_[i]) {
+      prices_[i] = restored[i];
+      view_.setPrice(i + 1, prices_[i]);
+    }
+  }
+}
+
+void WasherController::checkPromoExpiry() {
+  if (!promoState_.active || promoState_.endTs == 0) return;
+  const time_t nowEpoch = time(nullptr);
+  if (nowEpoch >= 1700000000 && nowEpoch >= static_cast<time_t>(promoState_.endTs)) {
+    Serial.printf("[PROMO] Offline NTP expiry reached (now=%ld >= end_ts=%lu) -> restoring base prices\n",
+                  static_cast<long>(nowEpoch),
+                  static_cast<unsigned long>(promoState_.endTs));
+    clearPromoAndRestorePrices();
+  }
+}
+
+void WasherController::restoreModeFallbackPrices() {
+  if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    optionOffline_[0] = false;
+    optionOffline_[1] = false;
+    optionOffline_[2] = true;
+    optionOffline_[3] = true;
+    if (prices_[0] == 0) prices_[0] = 30000;
+    if (prices_[1] == 0) prices_[1] = 5000;
+    prices_[2] = 0;
+    prices_[3] = 0;
+  } else if (settings_.deviceMode == MODE_DRYER) {
+    optionOffline_[0] = optionOffline_[1] = optionOffline_[2] = optionOffline_[3] = false;
+    const uint32_t defs[4] = {30000, 30000, 5000, 5000};
+    for (uint8_t i = 0; i < 4; ++i) {
+      if (prices_[i] == 0) prices_[i] = defs[i];
+    }
+  } else {
+    optionOffline_[0] = optionOffline_[1] = optionOffline_[2] = optionOffline_[3] = false;
+    const uint32_t defs[4] = {10000, 20000, 30000, 5000};
+    for (uint8_t i = 0; i < 4; ++i) {
+      if (prices_[i] == 0) prices_[i] = defs[i];
+    }
+  }
+  for (uint8_t i = 0; i < 4; ++i) {
+    view_.setPrice(i + 1, prices_[i]);
+  }
+}
+
 void WasherController::startWash(uint8_t option, uint8_t multiplier, uint32_t customAmount) {
   if (option < 1 || option > 4) return;
   const uint32_t nowMs = millis();
@@ -1106,7 +1376,7 @@ void WasherController::startWash(uint8_t option, uint8_t multiplier, uint32_t cu
   if (settings_.deviceMode == MODE_DRYER) {
     const uint8_t cab = (option == 2 || option == 4) ? 1 : 0; // 0 = Upper #1 (IO45), 1 = Lower #2 (IO46)
     const uint8_t targetPin = (cab == 1) ? config::RelayPin2 : config::RelayPin;
-    uint8_t mult = (option >= 3) ? (multiplier > 1 ? multiplier : selectedMultiplier_) : 1;
+    uint8_t mult = (option >= 3) ? (multiplier >= 1 ? multiplier : 1) : 1;
     if (mult < 1) mult = 1;
     if (mult > 10) mult = 10;
 
@@ -1146,7 +1416,59 @@ void WasherController::startWash(uint8_t option, uint8_t multiplier, uint32_t cu
     return;
   }
 
-  // 2. VENDING MODE (MODE_VENDING: Custom Amount +/- Pulse Mode on IO45)
+  // 2. SINGLE DRYER MODE (MODE_SINGLE_DRYER: Cabinet #1 IO45 ONLY — Slot 1 Start, Slot 2 Extend)
+  if (settings_.deviceMode == MODE_SINGLE_DRYER) {
+    if (option > 2) {
+      lastStartWashAt_ = 0;
+      Serial.printf("[SINGLE DRYER] Ignoring invalid option %u\n", option);
+      return;
+    }
+    // Note: 4-minute cool-down lock is enforced pre-payment in onOptionSelectedWithAmount()
+    // and singleDryerActionEvent(). Never drop an already-paid credit here.
+
+    uint8_t mult = (option == 2) ? (multiplier >= 1 ? multiplier : 1) : 1;
+    if (mult < 1) mult = 1;
+    if (mult > 10) mult = 10;
+
+    const uint8_t basePulses = settings_.singleDryerPulseCount[option - 1] > 0
+                                   ? settings_.singleDryerPulseCount[option - 1]
+                                   : ((option == 1) ? 6 : 1);
+    const uint8_t pulseCount = static_cast<uint8_t>(min<uint32_t>(50U, static_cast<uint32_t>(basePulses) * mult));
+    const uint16_t baseMins = settings_.singleDryerDurationMinutes[option - 1] > 0
+                                  ? settings_.singleDryerDurationMinutes[option - 1]
+                                  : ((option == 1) ? 28 : 5);
+    const uint32_t addSeconds = static_cast<uint32_t>(baseMins) * 60U * mult;
+
+    if (option == 1) {
+      dryerRemSec_[0] = addSeconds;
+    } else {
+      dryerRemSec_[0] += addSeconds;
+    }
+    dryerRemSec_[1] = 0;
+
+    nextDryerTickAt_ = millis() + 1000U;
+    view_.setDryerRemaining(0, dryerRemSec_[0]);
+    // ALWAYS drive config::RelayPin (IO45) — NEVER IO46!
+    beginRelayPulses(pulseCount, config::RelayPin);
+    beep(2);
+    view_.show(Page::Payment);
+    const uint32_t pulsePeriodMs = static_cast<uint32_t>(settings_.pulseOnMs ? settings_.pulseOnMs : 80U) +
+                                   static_cast<uint32_t>(settings_.pulseOffMs ? settings_.pulseOffMs : 120U);
+    const uint32_t transferDurationMs = static_cast<uint32_t>(pulseCount) * pulsePeriodMs + 800U;
+    nonWashPaymentUntil_ = millis() + max(transferDurationMs, config::CreditTransferMs);
+    nonWashPaymentSuccessUntil_ = 0;
+    successUntil_ = 0;
+    returnToSelectAfterSuccess_ = true;
+
+    publish("tid/status", settings_.terminalId + "/started/option" + String(option));
+    publishDryerCountdown(0);
+    saveRuntime();
+    Serial.printf("[SINGLE DRYER] Started option %u (cab #1 on IO%u, mult=x%u, pulses=%u, rem=%lu s)\n",
+                  option, config::RelayPin, mult, pulseCount, static_cast<unsigned long>(dryerRemSec_[0]));
+    return;
+  }
+
+  // 3. VENDING MODE (MODE_VENDING: Custom Amount +/- Pulse Mode on IO45)
   if (settings_.deviceMode == MODE_VENDING) {
     const uint32_t amt = (customAmount > 0) ? customAmount : ((selectedAmount_ > 0) ? selectedAmount_ : 10000);
     const uint32_t lpp = (settings_.lakPerPulse > 0) ? settings_.lakPerPulse : 5000;
@@ -1171,7 +1493,7 @@ void WasherController::startWash(uint8_t option, uint8_t multiplier, uint32_t cu
     return;
   }
 
-  // 3. WASHER MODE (MODE_WASHER: 3-Option Washer on IO45)
+  // 4. WASHER MODE (MODE_WASHER: 3-Option Washer on IO45)
   if (option > 3) return;
   if (activeOption_) {
     publish("tid/status", settings_.terminalId + "/started/option" + String(activeOption_));

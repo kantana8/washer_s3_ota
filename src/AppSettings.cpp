@@ -1,5 +1,49 @@
 #include "AppSettings.h"
 
+#include <math.h>
+#include <string.h>
+
+void PromoState::clear() {
+  active = false;
+  showBanner = false;
+  promoId = 0;
+  endTs = 0;
+  themeId = PROMO_THEME_AMBER;
+  dtype = PROMO_NONE;
+  dval = 0.0;
+  minPrice = 1000;
+  memset(badge, 0, sizeof(badge));
+  memset(text, 0, sizeof(text));
+  for (uint8_t i = 0; i < 4; ++i) {
+    basePrice[i] = 0;
+    promoPrice[i] = 0;
+  }
+}
+
+uint32_t PromoState::computeVendingPromoPrice(uint32_t baseAmt) const {
+  if (!active || baseAmt == 0 || dtype == PROMO_NONE || dval <= 0.0) {
+    return baseAmt;
+  }
+  const int32_t minP = (minPrice > 0) ? minPrice : 1000;
+  if (static_cast<int32_t>(baseAmt) <= minP) {
+    return baseAmt;
+  }
+  int32_t discount = 0;
+  if (dtype == PROMO_PERCENT) {
+    const double clampedPct = (dval > 100.0) ? 100.0 : ((dval < 0.0) ? 0.0 : dval);
+    discount = static_cast<int32_t>(floor((static_cast<double>(baseAmt) * clampedPct) / 100.0 + 0.5));
+  } else if (dtype == PROMO_FIXED) {
+    const double clampedVal = (dval < 0.0) ? 0.0 : dval;
+    discount = static_cast<int32_t>(floor(clampedVal + 0.5));
+  } else {
+    return baseAmt;
+  }
+  if (discount <= 0) return baseAmt;
+  const int32_t raw = static_cast<int32_t>(baseAmt) - discount;
+  const int32_t finalAmt = (raw < minP) ? minP : raw;
+  return (finalAmt > 0) ? static_cast<uint32_t>(finalAmt) : 0U;
+}
+
 void AppSettings::load() {
   Preferences preferences;
   bool hasOwnSettings = preferences.begin("washer", true);
@@ -70,8 +114,14 @@ void AppSettings::load() {
       dryerPulseCount[i] = preferences.getUChar(dpKey.c_str(), dryerPulseCount[i]);
       dryerDurationMinutes[i] = preferences.getUShort(dtKey.c_str(), dryerDurationMinutes[i]);
     }
+    for (uint8_t i = 0; i < 2; ++i) {
+      const String sdpKey = "sd_pulse" + String(i);
+      const String sdtKey = "sd_time" + String(i);
+      singleDryerPulseCount[i] = preferences.getUChar(sdpKey.c_str(), singleDryerPulseCount[i]);
+      singleDryerDurationMinutes[i] = preferences.getUShort(sdtKey.c_str(), singleDryerDurationMinutes[i]);
+    }
     deviceMode = preferences.getUChar("dev_mode", deviceMode);
-    if (deviceMode > MODE_VENDING) deviceMode = MODE_WASHER;
+    if (deviceMode > MODE_SINGLE_DRYER) deviceMode = MODE_WASHER;
     dryerNo[0] = preferences.getString("dryer_no1", dryerNo[0]);
     dryerNo[1] = preferences.getString("dryer_no2", dryerNo[1]);
     dryerNo[0].trim();
@@ -131,6 +181,12 @@ void AppSettings::save() const {
     preferences.putUChar(dpKey.c_str(), dryerPulseCount[i]);
     preferences.putUShort(dtKey.c_str(), dryerDurationMinutes[i]);
   }
+  for (uint8_t i = 0; i < 2; ++i) {
+    const String sdpKey = "sd_pulse" + String(i);
+    const String sdtKey = "sd_time" + String(i);
+    preferences.putUChar(sdpKey.c_str(), singleDryerPulseCount[i]);
+    preferences.putUShort(sdtKey.c_str(), singleDryerDurationMinutes[i]);
+  }
   preferences.putUChar("dev_mode", deviceMode);
   preferences.putString("dryer_no1", dryerNo[0]);
   preferences.putString("dryer_no2", dryerNo[1]);
@@ -155,7 +211,7 @@ void AppSettings::saveGatewayMode(bool bcelMode) {
 }
 
 void AppSettings::saveDeviceMode(uint8_t mode) {
-  if (mode > MODE_VENDING) mode = MODE_WASHER;
+  if (mode > MODE_SINGLE_DRYER) mode = MODE_WASHER;
   deviceMode = mode;
   Preferences preferences;
   if (preferences.begin("washer", false)) {
@@ -187,6 +243,7 @@ void AppSettings::saveDryerNumbers(const String& no1, const String& no2) {
 const char* AppSettings::modeString() const {
   if (deviceMode == MODE_DRYER) return "dryer";
   if (deviceMode == MODE_VENDING) return "vending";
+  if (deviceMode == MODE_SINGLE_DRYER) return "single_dryer";
   return "washer";
 }
 
@@ -194,8 +251,9 @@ uint8_t AppSettings::parseModeString(const String& str, uint8_t fallback) {
   String s = str;
   s.trim();
   s.toLowerCase();
-  if (s == "dryer" || s == "1") return MODE_DRYER;
-  if (s == "vending" || s == "2") return MODE_VENDING;
-  if (s == "washer" || s == "0") return MODE_WASHER;
+  if (s == "single_dryer" || s == "dryer_single" || s == "mode_single_dryer" || s == "3") return MODE_SINGLE_DRYER;
+  if (s == "dryer" || s == "mode_dryer" || s == "1") return MODE_DRYER;
+  if (s == "vending" || s == "mode_vending" || s == "2") return MODE_VENDING;
+  if (s == "washer" || s == "mode_washer" || s == "0") return MODE_WASHER;
   return fallback;
 }

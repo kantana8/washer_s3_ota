@@ -315,6 +315,58 @@ void bootChimeTask(void* /*param*/) {
   vTaskDelete(nullptr);
 }
 
+struct PromoThemePalette {
+  uint32_t bg;
+  uint32_t border;
+  uint32_t badgeBg;
+  uint32_t badgeText;
+  uint32_t text;
+};
+
+const PromoThemePalette& getPromoThemePalette(uint8_t themeId) {
+  static const PromoThemePalette kThemes[4] = {
+    {0xB45309, 0xFDE047, 0xFACC15, 0x0B111E, 0xFFFFFF}, // 0: amber
+    {0xB91C1C, 0xFCA5A5, 0xFEF08A, 0x7F1D1D, 0xFFFFFF}, // 1: red
+    {0x047857, 0x6EE7B7, 0xFDE047, 0x064E3B, 0xFFFFFF}, // 2: emerald
+    {0x6D28D9, 0xC4B5FD, 0xFDE047, 0x2E1065, 0xFFFFFF}, // 3: purple
+  };
+  return kThemes[(themeId < 4) ? themeId : 0];
+}
+
+// Keep badge 100% ASCII for lv_font_montserrat_14 (strips non-ASCII; optionally trims " LAK" for narrow pills)
+void formatAsciiPromoBadge(const PromoState& promo, char* out, size_t outSz, bool compact = false) {
+  if (!out || outSz == 0) return;
+  size_t j = 0;
+  for (size_t i = 0; promo.badge[i] != '\0' && j + 1 < outSz; ++i) {
+    const uint8_t c = static_cast<uint8_t>(promo.badge[i]);
+    if (c >= 0x20 && c <= 0x7E) {
+      out[j++] = static_cast<char>(c);
+    }
+  }
+  while (j > 0 && out[j - 1] == ' ') --j;
+  out[j] = '\0';
+  if (compact && j > 4 && strcmp(out + j - 4, " LAK") == 0) {
+    j -= 4;
+    while (j > 0 && out[j - 1] == ' ') --j;
+    out[j] = '\0';
+  }
+  if (j == 0) {
+    strncpy(out, "PROMO", outSz - 1);
+    out[outSz - 1] = '\0';
+  }
+}
+
+bool hasSlotPromoDiscount(const PromoState& promo, uint8_t slotIdx, uint32_t effectivePrice, uint32_t* outBasePrice = nullptr) {
+  if (!promo.active || slotIdx >= 4) return false;
+  const uint32_t bp = promo.basePrice[slotIdx];
+  const uint32_t pp = (promo.promoPrice[slotIdx] > 0) ? promo.promoPrice[slotIdx] : effectivePrice;
+  if (bp > 0 && pp > 0 && pp < bp) {
+    if (outBasePrice) *outBasePrice = bp;
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 void WasherView::begin(AppSettings& settings, WasherViewListener& listener) {
@@ -326,12 +378,14 @@ void WasherView::begin(AppSettings& settings, WasherViewListener& listener) {
   customAmount_ = vendingAmount_;
   buildPages();
   buildDryerGroup();
+  buildSingleDryerGroup();
   buildVendingGroup();
   buildSelectBankPage();
   buildPinPage();
   buildSettings();
   buildWifiScanPage();
   refreshSelectModeLayout();
+  refreshPromoUi();
   show(Page::Home);
   playBootSplash();
   imageSwapAt_ = millis() + 4000;
@@ -526,6 +580,49 @@ void WasherView::buildPages() {
   lv_obj_set_style_text_font(homeClockLabel_, &lv_font_montserrat_14, 0);
   lv_obj_set_style_text_color(homeClockLabel_, lv_color_hex(0xFFFFFF), 0);
   lv_obj_center(homeClockLabel_);
+
+  // Bottom Promo Banner on Page::Home (464x32 at x=8, y=284 -> ST77922 4px-aligned, opaque, clickable)
+  homePromoBar_ = lv_obj_create(home_.native());
+  lv_obj_set_size(homePromoBar_, 464, 32);
+  lv_obj_set_pos(homePromoBar_, 8, 284);
+  lv_obj_set_style_radius(homePromoBar_, 10, 0);
+  lv_obj_set_style_bg_color(homePromoBar_, lv_color_hex(0xB45309), 0);
+  lv_obj_set_style_bg_opa(homePromoBar_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(homePromoBar_, 2, 0);
+  lv_obj_set_style_border_color(homePromoBar_, lv_color_hex(0xFDE047), 0);
+  lv_obj_set_style_shadow_width(homePromoBar_, 0, 0);
+  lv_obj_set_style_pad_all(homePromoBar_, 0, 0);
+  lv_obj_set_style_clip_corner(homePromoBar_, true, 0);
+  lv_obj_clear_flag(homePromoBar_, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(homePromoBar_, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(homePromoBar_, homePromoBarClicked, LV_EVENT_CLICKED, nullptr);
+
+  homePromoBadge_ = lv_obj_create(homePromoBar_);
+  lv_obj_set_size(homePromoBadge_, 92, 22);
+  lv_obj_align(homePromoBadge_, LV_ALIGN_LEFT_MID, 5, 0);
+  lv_obj_set_style_radius(homePromoBadge_, 6, 0);
+  lv_obj_set_style_bg_color(homePromoBadge_, lv_color_hex(0xFACC15), 0);
+  lv_obj_set_style_bg_opa(homePromoBadge_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(homePromoBadge_, 0, 0);
+  lv_obj_set_style_pad_all(homePromoBadge_, 0, 0);
+  lv_obj_clear_flag(homePromoBadge_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  homePromoBadgeLabel_ = lv_label_create(homePromoBadge_);
+  lv_label_set_text(homePromoBadgeLabel_, "PROMO");
+  lv_obj_set_style_text_font(homePromoBadgeLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(homePromoBadgeLabel_, lv_color_hex(0x0B111E), 0);
+  lv_obj_center(homePromoBadgeLabel_);
+
+  homePromoText_ = lv_label_create(homePromoBar_);
+  lv_label_set_text(homePromoText_, "");
+  lv_obj_set_width(homePromoText_, 350);
+  lv_label_set_long_mode(homePromoText_, LV_LABEL_LONG_SCROLL_CIRCULAR);
+  lv_obj_set_style_anim_speed(homePromoText_, 35, 0);
+  lv_obj_set_style_text_font(homePromoText_, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(homePromoText_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(homePromoText_, LV_ALIGN_LEFT_MID, 103, 0);
+  lv_obj_clear_flag(homePromoText_, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(homePromoBar_, LV_OBJ_FLAG_HIDDEN);
 
   // Custom vector WiFi icon container (extreme top right corner, balanced & unclipped)
   lv_obj_t* topLayer = lv_layer_top();
@@ -758,7 +855,7 @@ void WasherView::buildPages() {
   selectTitle_.parent(select_);
   selectTitle_.font(&notosanslao_shaped_20); // Reduced Lao title size to 20px
   selectTitle_.textColor(0x0B2239); // Deep crisp navy
-  selectTitle_.align(Align::TopLeft, 108, 8); // Positioned at y=8 between back button and compact timer pill
+  selectTitle_.align(Align::TopLeft, 108, 4); // Positioned at y=4 so selectPromoPill_ fits cleanly at y=28..56
   lv_obj_set_width(selectTitle_.native(), 314);
   lv_obj_set_style_text_align(selectTitle_.native(), LV_TEXT_ALIGN_CENTER, 0);
 
@@ -770,14 +867,54 @@ void WasherView::buildPages() {
   lv_obj_set_style_border_width(selectDivider_, 0, 0);
   lv_obj_clear_flag(selectDivider_, LV_OBJ_FLAG_SCROLLABLE);
 
-  // Subtitle (centered below the title)
+  // Subtitle (centered below the title; replaced by selectPromoPill_ when promo banner is active)
   selectSubTitle_.parent(select_);
   selectSubTitle_.font(&lv_font_montserrat_14);
   selectSubTitle_.textColor(0x2B4C6B);
   selectSubTitle_.text("Choose payment by temperature");
   lv_obj_set_width(selectSubTitle_.native(), 314);
   lv_obj_set_style_text_align(selectSubTitle_.native(), LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_pos(selectSubTitle_.native(), 108, 36);
+  lv_obj_set_pos(selectSubTitle_.native(), 108, 34);
+
+  // Header Promo Pill on Page::Select (x=108, y=28, w=314, h=28, border_width=1 -> ST77922 4px-aligned, inner 26px >= lh 23px)
+  selectPromoPill_ = lv_obj_create(select_.native());
+  lv_obj_set_size(selectPromoPill_, 314, 28);
+  lv_obj_set_pos(selectPromoPill_, 108, 28);
+  lv_obj_set_style_radius(selectPromoPill_, 8, 0);
+  lv_obj_set_style_bg_color(selectPromoPill_, lv_color_hex(0xB45309), 0);
+  lv_obj_set_style_bg_opa(selectPromoPill_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(selectPromoPill_, 1, 0);
+  lv_obj_set_style_border_color(selectPromoPill_, lv_color_hex(0xFDE047), 0);
+  lv_obj_set_style_shadow_width(selectPromoPill_, 0, 0);
+  lv_obj_set_style_pad_all(selectPromoPill_, 0, 0);
+  lv_obj_set_style_clip_corner(selectPromoPill_, true, 0);
+  lv_obj_clear_flag(selectPromoPill_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  selectPromoBadge_ = lv_obj_create(selectPromoPill_);
+  lv_obj_set_size(selectPromoBadge_, 64, 20);
+  lv_obj_align(selectPromoBadge_, LV_ALIGN_LEFT_MID, 4, 0);
+  lv_obj_set_style_radius(selectPromoBadge_, 6, 0);
+  lv_obj_set_style_bg_color(selectPromoBadge_, lv_color_hex(0xFACC15), 0);
+  lv_obj_set_style_bg_opa(selectPromoBadge_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(selectPromoBadge_, 0, 0);
+  lv_obj_set_style_pad_all(selectPromoBadge_, 0, 0);
+  lv_obj_clear_flag(selectPromoBadge_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  selectPromoBadgeLabel_ = lv_label_create(selectPromoBadge_);
+  lv_label_set_text(selectPromoBadgeLabel_, "PROMO");
+  lv_obj_set_style_text_font(selectPromoBadgeLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(selectPromoBadgeLabel_, lv_color_hex(0x0B111E), 0);
+  lv_obj_center(selectPromoBadgeLabel_);
+
+  selectPromoText_ = lv_label_create(selectPromoPill_);
+  lv_label_set_text(selectPromoText_, "");
+  lv_obj_set_width(selectPromoText_, 234);
+  lv_label_set_long_mode(selectPromoText_, LV_LABEL_LONG_SCROLL_CIRCULAR);
+  lv_obj_set_style_anim_speed(selectPromoText_, 35, 0);
+  lv_obj_set_style_text_font(selectPromoText_, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(selectPromoText_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(selectPromoText_, LV_ALIGN_LEFT_MID, 72, 0);
+  lv_obj_add_flag(selectPromoPill_, LV_OBJ_FLAG_HIDDEN);
 
   // Redesigned select back button (centered back arrow and BACK text)
   selectBack_.parent(select_);
@@ -867,6 +1004,26 @@ void WasherView::buildPages() {
     lv_obj_set_style_text_color(engLbl, lv_color_hex(0xFFFFFF), 0);
     lv_obj_center(engLbl);
 
+    // Promo discount badge on bottom of temperature card (hidden unless slot has promo discount)
+    washerPromoBadge_[i] = lv_obj_create(nativeBtn);
+    lv_obj_set_size(washerPromoBadge_[i], 78, 22);
+    lv_obj_align(washerPromoBadge_[i], LV_ALIGN_BOTTOM_MID, 0, -8);
+    lv_obj_set_style_radius(washerPromoBadge_[i], 8, 0);
+    lv_obj_set_style_bg_color(washerPromoBadge_[i], lv_color_hex(0xFACC15), 0);
+    lv_obj_set_style_bg_opa(washerPromoBadge_[i], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(washerPromoBadge_[i], 1, 0);
+    lv_obj_set_style_border_color(washerPromoBadge_[i], lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_shadow_width(washerPromoBadge_[i], 0, 0);
+    lv_obj_set_style_pad_all(washerPromoBadge_[i], 0, 0);
+    lv_obj_clear_flag(washerPromoBadge_[i], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    washerPromoBadgeLabel_[i] = lv_label_create(washerPromoBadge_[i]);
+    lv_label_set_text(washerPromoBadgeLabel_[i], "-20%");
+    lv_obj_set_style_text_font(washerPromoBadgeLabel_[i], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(washerPromoBadgeLabel_[i], lv_color_hex(0x0B111E), 0);
+    lv_obj_center(washerPromoBadgeLabel_[i]);
+    lv_obj_add_flag(washerPromoBadge_[i], LV_OBJ_FLAG_HIDDEN);
+
     priceCards_[i] = lv_obj_create(select_.native());
     lv_obj_set_size(priceCards_[i], 142, 56);
     lv_obj_set_pos(priceCards_[i], x_pos, 248);
@@ -896,8 +1053,9 @@ void WasherView::buildPages() {
     lv_obj_clear_flag(priceRibbon, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(priceRibbon, LV_OBJ_FLAG_CLICKABLE);
 
-    // Static sub-label inside colored ribbon
+    // Sub-label inside colored ribbon ("PRICE", or original strikethrough price when promo active)
     lv_obj_t* priceTitle = lv_label_create(priceRibbon);
+    priceRibbonLabels_[i] = priceTitle;
     lv_label_set_text(priceTitle, "PRICE");
     lv_obj_set_style_text_font(priceTitle, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(priceTitle, lv_color_hex(0xFFFFFF), 0);
@@ -1171,6 +1329,47 @@ void WasherView::buildPages() {
   lv_obj_set_style_text_color(qrTimeTitle, lv_color_hex(0x2B4C6B), 0);
   lv_obj_align(qrTimeTitle, LV_ALIGN_BOTTOM_MID, 0, -6);
   lv_obj_add_flag(qrTimeoutCard_, LV_OBJ_FLAG_HIDDEN);
+
+  // Compact Promo Badge above left bank card (112x32 at x=12, y=64 -> 4px-aligned, zero QR shrink)
+  qrPromoBadge_ = lv_obj_create(qr_.native());
+  lv_obj_set_size(qrPromoBadge_, 112, 32);
+  lv_obj_set_pos(qrPromoBadge_, 12, 64);
+  lv_obj_set_style_radius(qrPromoBadge_, 8, 0);
+  lv_obj_set_style_bg_color(qrPromoBadge_, lv_color_hex(0xB45309), 0);
+  lv_obj_set_style_bg_opa(qrPromoBadge_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(qrPromoBadge_, 2, 0);
+  lv_obj_set_style_border_color(qrPromoBadge_, lv_color_hex(0xFDE047), 0);
+  lv_obj_set_style_shadow_width(qrPromoBadge_, 0, 0);
+  lv_obj_set_style_pad_all(qrPromoBadge_, 0, 0);
+  lv_obj_clear_flag(qrPromoBadge_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  qrPromoBadgeLabel_ = lv_label_create(qrPromoBadge_);
+  lv_label_set_text(qrPromoBadgeLabel_, "PROMO");
+  lv_obj_set_style_text_font(qrPromoBadgeLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(qrPromoBadgeLabel_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(qrPromoBadgeLabel_);
+  lv_obj_add_flag(qrPromoBadge_, LV_OBJ_FLAG_HIDDEN);
+
+  // Compact Original Strikethrough Price pill below left bank card (112x28 at x=12, y=244 -> 4px-aligned)
+  qrPromoSavePill_ = lv_obj_create(qr_.native());
+  lv_obj_set_size(qrPromoSavePill_, 112, 28);
+  lv_obj_set_pos(qrPromoSavePill_, 12, 244);
+  lv_obj_set_style_radius(qrPromoSavePill_, 8, 0);
+  lv_obj_set_style_bg_color(qrPromoSavePill_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_bg_opa(qrPromoSavePill_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(qrPromoSavePill_, 1, 0);
+  lv_obj_set_style_border_color(qrPromoSavePill_, lv_color_hex(0xF59E0B), 0);
+  lv_obj_set_style_shadow_width(qrPromoSavePill_, 0, 0);
+  lv_obj_set_style_pad_all(qrPromoSavePill_, 0, 0);
+  lv_obj_clear_flag(qrPromoSavePill_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  qrPromoSaveLabel_ = lv_label_create(qrPromoSavePill_);
+  lv_label_set_text(qrPromoSaveLabel_, "");
+  lv_obj_set_style_text_font(qrPromoSaveLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(qrPromoSaveLabel_, lv_color_hex(0x64748B), 0);
+  lv_obj_set_style_text_decor(qrPromoSaveLabel_, LV_TEXT_DECOR_STRIKETHROUGH, 0);
+  lv_obj_center(qrPromoSaveLabel_);
+  lv_obj_add_flag(qrPromoSavePill_, LV_OBJ_FLAG_HIDDEN);
 
   // Bottom info bar (x=0, y=280, width=480, height=40, touching bottom edge)
   qrBottomBar_ = lv_obj_create(qr_.native());
@@ -2272,6 +2471,31 @@ void WasherView::buildDryerGroup() {
     lv_obj_clear_flag(pPill, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(pPill, LV_OBJ_FLAG_CLICKABLE);
 
+    dryerActionOrigPrice_[cab] = lv_label_create(pPill);
+    lv_label_set_text(dryerActionOrigPrice_[cab], "");
+    lv_obj_set_style_text_font(dryerActionOrigPrice_[cab], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dryerActionOrigPrice_[cab], lv_color_hex(0x64748B), 0);
+    lv_obj_set_style_text_decor(dryerActionOrigPrice_[cab], LV_TEXT_DECOR_STRIKETHROUGH, 0);
+    lv_obj_set_pos(dryerActionOrigPrice_[cab], 6, 3);
+    lv_obj_add_flag(dryerActionOrigPrice_[cab], LV_OBJ_FLAG_HIDDEN);
+
+    dryerPromoBadge_[cab] = lv_obj_create(pPill);
+    lv_obj_set_size(dryerPromoBadge_[cab], 56, 17);
+    lv_obj_set_pos(dryerPromoBadge_[cab], 58, 2);
+    lv_obj_set_style_radius(dryerPromoBadge_[cab], 5, 0);
+    lv_obj_set_style_bg_color(dryerPromoBadge_[cab], lv_color_hex(0xFACC15), 0);
+    lv_obj_set_style_bg_opa(dryerPromoBadge_[cab], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(dryerPromoBadge_[cab], 0, 0);
+    lv_obj_set_style_shadow_width(dryerPromoBadge_[cab], 0, 0);
+    lv_obj_set_style_pad_all(dryerPromoBadge_[cab], 0, 0);
+    lv_obj_clear_flag(dryerPromoBadge_[cab], LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    dryerPromoBadgeLabel_[cab] = lv_label_create(dryerPromoBadge_[cab]);
+    lv_label_set_text(dryerPromoBadgeLabel_[cab], "-20%");
+    lv_obj_set_style_text_font(dryerPromoBadgeLabel_[cab], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(dryerPromoBadgeLabel_[cab], lv_color_hex(0x0B111E), 0);
+    lv_obj_center(dryerPromoBadgeLabel_[cab]);
+    lv_obj_add_flag(dryerPromoBadge_[cab], LV_OBJ_FLAG_HIDDEN);
+
     dryerActionPrice_[cab] = lv_label_create(pPill);
     lv_label_set_text(dryerActionPrice_[cab], "30,000 LAK");
     lv_obj_set_style_text_font(dryerActionPrice_[cab], &lv_font_montserrat_14, 0);
@@ -2298,6 +2522,286 @@ void WasherView::buildDryerGroup() {
 
     refreshDryerCabinetUi(cab, true);
   }
+}
+
+void WasherView::buildSingleDryerGroup() {
+  singleDryerGroup_ = lv_obj_create(select_.native());
+  lv_obj_set_size(singleDryerGroup_, 480, 258);
+  lv_obj_set_pos(singleDryerGroup_, 0, 60);
+  lv_obj_set_style_bg_opa(singleDryerGroup_, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(singleDryerGroup_, 0, 0);
+  lv_obj_set_style_pad_all(singleDryerGroup_, 0, 0);
+  lv_obj_clear_flag(singleDryerGroup_, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(singleDryerGroup_, LV_OBJ_FLAG_HIDDEN);
+
+  // 1. SPACIOUS 1-CABINET CENTERED CARD (464x148 at x=8, y=2)
+  singleDryerCard_ = lv_obj_create(singleDryerGroup_);
+  lv_obj_set_size(singleDryerCard_, 464, 148);
+  lv_obj_set_pos(singleDryerCard_, 8, 2);
+  lv_obj_set_style_radius(singleDryerCard_, 14, 0);
+  lv_obj_set_style_bg_color(singleDryerCard_, lv_color_hex(0xFFF3EC), 0);
+  lv_obj_set_style_bg_opa(singleDryerCard_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerCard_, 2, 0);
+  lv_obj_set_style_border_color(singleDryerCard_, lv_color_hex(0xD32F2F), 0);
+  lv_obj_set_style_shadow_width(singleDryerCard_, 10, 0);
+  lv_obj_set_style_shadow_opa(singleDryerCard_, LV_OPA_20, 0);
+  lv_obj_set_style_shadow_color(singleDryerCard_, lv_color_hex(0x0B2239), 0);
+  lv_obj_set_style_pad_all(singleDryerCard_, 0, 0);
+  lv_obj_clear_flag(singleDryerCard_, LV_OBJ_FLAG_SCROLLABLE);
+
+  // Top Header inside Card: [#dryerNo[0]] + [ເຄື່ອງອົບດ່ຽວ] + [Status Pill]
+  singleDryerNumBadge_ = lv_obj_create(singleDryerCard_);
+  lv_obj_set_size(singleDryerNumBadge_, 48, 26);
+  lv_obj_set_pos(singleDryerNumBadge_, 10, 6);
+  lv_obj_set_style_radius(singleDryerNumBadge_, 8, 0);
+  lv_obj_set_style_bg_color(singleDryerNumBadge_, lv_color_hex(0xD32F2F), 0);
+  lv_obj_set_style_bg_opa(singleDryerNumBadge_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerNumBadge_, 0, 0);
+  lv_obj_set_style_pad_all(singleDryerNumBadge_, 0, 0);
+  lv_obj_clear_flag(singleDryerNumBadge_, LV_OBJ_FLAG_SCROLLABLE);
+
+  singleDryerNumLabel_ = lv_label_create(singleDryerNumBadge_);
+  String initNo = "#" + ((settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : String("1"));
+  lv_label_set_text(singleDryerNumLabel_, initNo.c_str());
+  lv_obj_set_style_text_font(singleDryerNumLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(singleDryerNumLabel_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(singleDryerNumLabel_);
+
+  lv_obj_t* sdTitle = lv_label_create(singleDryerCard_);
+  lv_label_set_text(sdTitle, shapeLaoText("ເຄື່ອງອົບດ່ຽວ").c_str());
+  lv_obj_set_style_text_font(sdTitle, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(sdTitle, lv_color_hex(0xB71C1C), 0);
+  lv_obj_set_pos(sdTitle, 66, 7);
+
+  singleDryerStatusPill_ = lv_obj_create(singleDryerCard_);
+  lv_obj_set_size(singleDryerStatusPill_, 110, 26);
+  lv_obj_set_pos(singleDryerStatusPill_, 342, 6);
+  lv_obj_set_style_radius(singleDryerStatusPill_, 13, 0);
+  lv_obj_set_style_bg_color(singleDryerStatusPill_, lv_color_hex(0x2E7D32), 0);
+  lv_obj_set_style_bg_opa(singleDryerStatusPill_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerStatusPill_, 0, 0);
+  lv_obj_set_style_pad_all(singleDryerStatusPill_, 0, 0);
+  lv_obj_clear_flag(singleDryerStatusPill_, LV_OBJ_FLAG_SCROLLABLE);
+
+  singleDryerStatusLabel_ = lv_label_create(singleDryerStatusPill_);
+  lv_label_set_text(singleDryerStatusLabel_, shapeLaoText("ວ່າງ").c_str());
+  lv_obj_set_style_text_font(singleDryerStatusLabel_, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(singleDryerStatusLabel_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(singleDryerStatusLabel_);
+
+  // Middle White Readout Box (444x64 at x=8, y=38)
+  singleDryerReadoutBox_ = lv_obj_create(singleDryerCard_);
+  lv_obj_set_size(singleDryerReadoutBox_, 444, 64);
+  lv_obj_set_pos(singleDryerReadoutBox_, 8, 38);
+  lv_obj_set_style_radius(singleDryerReadoutBox_, 10, 0);
+  lv_obj_set_style_bg_color(singleDryerReadoutBox_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_bg_opa(singleDryerReadoutBox_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerReadoutBox_, 2, 0);
+  lv_obj_set_style_border_color(singleDryerReadoutBox_, lv_color_hex(0xFFCDD2), 0);
+  lv_obj_set_style_pad_all(singleDryerReadoutBox_, 0, 0);
+  lv_obj_clear_flag(singleDryerReadoutBox_, LV_OBJ_FLAG_SCROLLABLE);
+
+  singleDryerIconRing_ = lv_obj_create(singleDryerReadoutBox_);
+  lv_obj_set_size(singleDryerIconRing_, 50, 50);
+  lv_obj_set_pos(singleDryerIconRing_, 10, 5);
+  lv_obj_set_style_radius(singleDryerIconRing_, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(singleDryerIconRing_, lv_color_hex(0xFFEBEE), 0);
+  lv_obj_set_style_bg_opa(singleDryerIconRing_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerIconRing_, 3, 0);
+  lv_obj_set_style_border_color(singleDryerIconRing_, lv_color_hex(0xD32F2F), 0);
+  lv_obj_set_style_pad_all(singleDryerIconRing_, 0, 0);
+  lv_obj_clear_flag(singleDryerIconRing_, LV_OBJ_FLAG_SCROLLABLE);
+
+  singleDryerIconLabel_ = lv_label_create(singleDryerIconRing_);
+  lv_label_set_text(singleDryerIconLabel_, "28m");
+  lv_obj_set_style_text_font(singleDryerIconLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(singleDryerIconLabel_, lv_color_hex(0xB71C1C), 0);
+  lv_obj_center(singleDryerIconLabel_);
+
+  singleDryerMainLabel_ = lv_label_create(singleDryerReadoutBox_);
+  lv_label_set_text(singleDryerMainLabel_, "30,000");
+  lv_obj_set_style_text_font(singleDryerMainLabel_, &lv_font_montserrat_36, 0);
+  lv_obj_set_style_text_color(singleDryerMainLabel_, lv_color_hex(0xB71C1C), 0);
+  lv_obj_set_width(singleDryerMainLabel_, 350);
+  lv_obj_set_style_text_align(singleDryerMainLabel_, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(singleDryerMainLabel_, 70, 0);
+
+  singleDryerSubLabel_ = lv_label_create(singleDryerReadoutBox_);
+  lv_label_set_text(singleDryerSubLabel_, shapeLaoText("ກີບ (ອົບ 28 ນາທີ)").c_str());
+  lv_obj_set_style_text_font(singleDryerSubLabel_, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(singleDryerSubLabel_, lv_color_hex(0x64748B), 0);
+  lv_obj_set_width(singleDryerSubLabel_, 350);
+  lv_obj_set_style_text_align(singleDryerSubLabel_, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(singleDryerSubLabel_, 70, 36);
+
+  singleDryerPromoBadge_ = lv_obj_create(singleDryerReadoutBox_);
+  lv_obj_set_size(singleDryerPromoBadge_, 78, 22);
+  lv_obj_set_pos(singleDryerPromoBadge_, 346, 6);
+  lv_obj_set_style_radius(singleDryerPromoBadge_, 6, 0);
+  lv_obj_set_style_bg_color(singleDryerPromoBadge_, lv_color_hex(0xFACC15), 0);
+  lv_obj_set_style_bg_opa(singleDryerPromoBadge_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerPromoBadge_, 0, 0);
+  lv_obj_set_style_shadow_width(singleDryerPromoBadge_, 0, 0);
+  lv_obj_set_style_pad_all(singleDryerPromoBadge_, 0, 0);
+  lv_obj_clear_flag(singleDryerPromoBadge_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+  singleDryerPromoBadgeLabel_ = lv_label_create(singleDryerPromoBadge_);
+  lv_label_set_text(singleDryerPromoBadgeLabel_, "-20%");
+  lv_obj_set_style_text_font(singleDryerPromoBadgeLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(singleDryerPromoBadgeLabel_, lv_color_hex(0x0B111E), 0);
+  lv_obj_center(singleDryerPromoBadgeLabel_);
+  lv_obj_add_flag(singleDryerPromoBadge_, LV_OBJ_FLAG_HIDDEN);
+
+  singleDryerOrigPriceLabel_ = lv_label_create(singleDryerReadoutBox_);
+  lv_label_set_text(singleDryerOrigPriceLabel_, "");
+  lv_obj_set_style_text_font(singleDryerOrigPriceLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(singleDryerOrigPriceLabel_, lv_color_hex(0x64748B), 0);
+  lv_obj_set_style_text_decor(singleDryerOrigPriceLabel_, LV_TEXT_DECOR_STRIKETHROUGH, 0);
+  lv_obj_set_width(singleDryerOrigPriceLabel_, 126);
+  lv_obj_set_style_text_align(singleDryerOrigPriceLabel_, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(singleDryerOrigPriceLabel_, 310, 35);
+  lv_obj_add_flag(singleDryerOrigPriceLabel_, LV_OBJ_FLAG_HIDDEN);
+
+  // Bottom Ready / Cool-Down Strip inside Card (444x34 at x=8, y=106)
+  singleDryerReadyStrip_ = lv_obj_create(singleDryerCard_);
+  lv_obj_set_size(singleDryerReadyStrip_, 444, 34);
+  lv_obj_set_pos(singleDryerReadyStrip_, 8, 106);
+  lv_obj_set_style_radius(singleDryerReadyStrip_, 8, 0);
+  lv_obj_set_style_bg_color(singleDryerReadyStrip_, lv_color_hex(0xE8F5E9), 0);
+  lv_obj_set_style_bg_opa(singleDryerReadyStrip_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerReadyStrip_, 1, 0);
+  lv_obj_set_style_border_color(singleDryerReadyStrip_, lv_color_hex(0x81C784), 0);
+  lv_obj_set_style_pad_all(singleDryerReadyStrip_, 0, 0);
+  lv_obj_clear_flag(singleDryerReadyStrip_, LV_OBJ_FLAG_SCROLLABLE);
+
+  singleDryerReadyLabel_ = lv_label_create(singleDryerReadyStrip_);
+  lv_label_set_text(singleDryerReadyLabel_, shapeLaoText("ກົດປຸ່ມດ້ານລຸ່ມເພື່ອເລີ່ມອົບ").c_str());
+  lv_obj_set_style_text_font(singleDryerReadyLabel_, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(singleDryerReadyLabel_, lv_color_hex(0x1B5E20), 0);
+  lv_obj_center(singleDryerReadyLabel_);
+
+  // Bottom Multiplier Stepper Row (shown when running & rem > 240s)
+  singleDryerMultRow_ = lv_obj_create(singleDryerCard_);
+  lv_obj_set_size(singleDryerMultRow_, 444, 34);
+  lv_obj_set_pos(singleDryerMultRow_, 8, 106);
+  lv_obj_set_style_bg_opa(singleDryerMultRow_, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(singleDryerMultRow_, 0, 0);
+  lv_obj_set_style_pad_all(singleDryerMultRow_, 0, 0);
+  lv_obj_clear_flag(singleDryerMultRow_, LV_OBJ_FLAG_SCROLLABLE);
+
+  singleDryerMultMinusBtn_ = lv_btn_create(singleDryerMultRow_);
+  lv_obj_set_size(singleDryerMultMinusBtn_, 86, 32);
+  lv_obj_set_pos(singleDryerMultMinusBtn_, 0, 1);
+  lv_obj_set_style_radius(singleDryerMultMinusBtn_, 8, 0);
+  lv_obj_set_style_bg_color(singleDryerMultMinusBtn_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_border_width(singleDryerMultMinusBtn_, 2, 0);
+  lv_obj_set_style_border_color(singleDryerMultMinusBtn_, lv_color_hex(0xD32F2F), 0);
+  lv_obj_add_event_cb(singleDryerMultMinusBtn_, singleDryerMultEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
+  lv_obj_t* sdMinLbl = lv_label_create(singleDryerMultMinusBtn_);
+  lv_label_set_text(sdMinLbl, LV_SYMBOL_MINUS);
+  lv_obj_set_style_text_font(sdMinLbl, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(sdMinLbl, lv_color_hex(0xB71C1C), 0);
+  lv_obj_center(sdMinLbl);
+
+  lv_obj_t* sdMBox = lv_obj_create(singleDryerMultRow_);
+  lv_obj_set_size(sdMBox, 256, 32);
+  lv_obj_set_pos(sdMBox, 94, 1);
+  lv_obj_set_style_radius(sdMBox, 8, 0);
+  lv_obj_set_style_bg_color(sdMBox, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_border_width(sdMBox, 2, 0);
+  lv_obj_set_style_border_color(sdMBox, lv_color_hex(0xD32F2F), 0);
+  lv_obj_set_style_pad_all(sdMBox, 0, 0);
+  lv_obj_clear_flag(sdMBox, LV_OBJ_FLAG_SCROLLABLE);
+
+  singleDryerMultLabel_ = lv_label_create(sdMBox);
+  lv_label_set_text(singleDryerMultLabel_, "x1 (+5m)");
+  lv_obj_set_style_text_font(singleDryerMultLabel_, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(singleDryerMultLabel_, lv_color_hex(0xB71C1C), 0);
+  lv_obj_center(singleDryerMultLabel_);
+
+  singleDryerMultPlusBtn_ = lv_btn_create(singleDryerMultRow_);
+  lv_obj_set_size(singleDryerMultPlusBtn_, 86, 32);
+  lv_obj_set_pos(singleDryerMultPlusBtn_, 358, 1);
+  lv_obj_set_style_radius(singleDryerMultPlusBtn_, 8, 0);
+  lv_obj_set_style_bg_color(singleDryerMultPlusBtn_, lv_color_hex(0xD32F2F), 0);
+  lv_obj_add_event_cb(singleDryerMultPlusBtn_, singleDryerMultEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(+1)));
+  lv_obj_t* sdPlusLbl = lv_label_create(singleDryerMultPlusBtn_);
+  lv_label_set_text(sdPlusLbl, LV_SYMBOL_PLUS);
+  lv_obj_set_style_text_font(sdPlusLbl, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(sdPlusLbl, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(sdPlusLbl);
+  lv_obj_add_flag(singleDryerMultRow_, LV_OBJ_FLAG_HIDDEN);
+
+  // 2. DETACHED GIANT 3D CTA BUTTON (464x92 at x=8, y=156)
+  singleDryerActionShadow_ = lv_obj_create(singleDryerGroup_);
+  lv_obj_set_size(singleDryerActionShadow_, 464, 92);
+  lv_obj_set_pos(singleDryerActionShadow_, 8, 162);
+  lv_obj_set_style_radius(singleDryerActionShadow_, 16, 0);
+  lv_obj_set_style_bg_color(singleDryerActionShadow_, lv_color_hex(0x7F0000), 0);
+  lv_obj_set_style_bg_opa(singleDryerActionShadow_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerActionShadow_, 0, 0);
+  lv_obj_clear_flag(singleDryerActionShadow_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  singleDryerActionBtn_ = lv_btn_create(singleDryerGroup_);
+  lv_obj_set_size(singleDryerActionBtn_, 464, 92);
+  lv_obj_set_pos(singleDryerActionBtn_, 8, 156);
+  lv_obj_set_style_radius(singleDryerActionBtn_, 16, 0);
+  lv_obj_set_style_bg_color(singleDryerActionBtn_, lv_color_hex(0xEF5350), 0);
+  lv_obj_set_style_bg_grad_color(singleDryerActionBtn_, lv_color_hex(0xD32F2F), 0);
+  lv_obj_set_style_bg_grad_dir(singleDryerActionBtn_, LV_GRAD_DIR_VER, 0);
+  lv_obj_set_style_bg_opa(singleDryerActionBtn_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerActionBtn_, 2, 0);
+  lv_obj_set_style_border_color(singleDryerActionBtn_, lv_color_hex(0xFFCDD2), 0);
+  lv_obj_set_style_pad_all(singleDryerActionBtn_, 0, 0);
+  lv_obj_set_style_translate_y(singleDryerActionBtn_, 5, LV_STATE_PRESSED);
+  lv_obj_add_event_cb(singleDryerActionBtn_, singleDryerActionEvent, LV_EVENT_CLICKED, nullptr);
+
+  singleDryerActionTitle_ = lv_label_create(singleDryerActionBtn_);
+  lv_label_set_text(singleDryerActionTitle_, shapeLaoText("ກົດເລີ່ມອົບ ເຄື່ອງອົບດ່ຽວ #1").c_str());
+  lv_obj_set_style_text_font(singleDryerActionTitle_, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(singleDryerActionTitle_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(singleDryerActionTitle_, LV_ALIGN_TOP_MID, 0, 7);
+
+  lv_obj_t* sdPill = lv_obj_create(singleDryerActionBtn_);
+  lv_obj_set_size(sdPill, 444, 42);
+  lv_obj_align(sdPill, LV_ALIGN_BOTTOM_MID, 0, -7);
+  lv_obj_set_style_radius(sdPill, 10, 0);
+  lv_obj_set_style_bg_color(sdPill, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_bg_opa(sdPill, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(sdPill, 0, 0);
+  lv_obj_set_style_pad_all(sdPill, 0, 0);
+  lv_obj_clear_flag(sdPill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  singleDryerActionPrice_ = lv_label_create(sdPill);
+  lv_label_set_text(singleDryerActionPrice_, "30,000 LAK");
+  lv_obj_set_style_text_font(singleDryerActionPrice_, &lv_font_montserrat_20, 0);
+  lv_obj_set_style_text_color(singleDryerActionPrice_, lv_color_hex(0xB71C1C), 0);
+  lv_obj_align(singleDryerActionPrice_, LV_ALIGN_LEFT_MID, 14, 0);
+
+  singleDryerActionOrigPrice_ = lv_label_create(sdPill);
+  lv_label_set_text(singleDryerActionOrigPrice_, "");
+  lv_obj_set_style_text_font(singleDryerActionOrigPrice_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(singleDryerActionOrigPrice_, lv_color_hex(0x64748B), 0);
+  lv_obj_set_style_text_decor(singleDryerActionOrigPrice_, LV_TEXT_DECOR_STRIKETHROUGH, 0);
+  lv_obj_align(singleDryerActionOrigPrice_, LV_ALIGN_LEFT_MID, 174, 0);
+  lv_obj_add_flag(singleDryerActionOrigPrice_, LV_OBJ_FLAG_HIDDEN);
+
+  singleDryerActionPayBadge_ = lv_obj_create(sdPill);
+  lv_obj_set_size(singleDryerActionPayBadge_, 118, 30);
+  lv_obj_align(singleDryerActionPayBadge_, LV_ALIGN_RIGHT_MID, -8, 0);
+  lv_obj_set_style_radius(singleDryerActionPayBadge_, 8, 0);
+  lv_obj_set_style_bg_color(singleDryerActionPayBadge_, lv_color_hex(0xD32F2F), 0);
+  lv_obj_set_style_bg_opa(singleDryerActionPayBadge_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(singleDryerActionPayBadge_, 0, 0);
+  lv_obj_set_style_pad_all(singleDryerActionPayBadge_, 0, 0);
+  lv_obj_clear_flag(singleDryerActionPayBadge_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  lv_obj_t* sdPayLbl = lv_label_create(singleDryerActionPayBadge_);
+  lv_label_set_text(sdPayLbl, shapeLaoText("ຈ່າຍເງິນ").c_str());
+  lv_obj_set_style_text_font(sdPayLbl, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(sdPayLbl, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(sdPayLbl);
+
+  refreshSingleDryerUi(true);
 }
 
 void WasherView::buildVendingGroup() {
@@ -2374,10 +2878,49 @@ void WasherView::buildVendingGroup() {
   lv_obj_align(vendingAmountLabel_, LV_ALIGN_CENTER, 0, -10);
 
   lv_obj_t* unitLbl = lv_label_create(vendingAmountBox_);
+  vendingUnitLabel_ = unitLbl;
   lv_label_set_text(unitLbl, shapeLaoText("ກີບ (LAK)").c_str());
   lv_obj_set_style_text_font(unitLbl, &notosanslao_shaped_20, 0);
   lv_obj_set_style_text_color(unitLbl, lv_color_hex(0x38BDF8), 0);
   lv_obj_align(unitLbl, LV_ALIGN_BOTTOM_MID, 0, -3);
+
+  // Live Discounted Payable Preview Bar inside Vending Hero Box (shown when promo discounts vendingAmount_)
+  vendingPromoPayBox_ = lv_obj_create(vendingAmountBox_);
+  lv_obj_set_size(vendingPromoPayBox_, 196, 34);
+  lv_obj_align(vendingPromoPayBox_, LV_ALIGN_BOTTOM_MID, 0, -4);
+  lv_obj_set_style_radius(vendingPromoPayBox_, 8, 0);
+  lv_obj_set_style_bg_color(vendingPromoPayBox_, lv_color_hex(0xB45309), 0);
+  lv_obj_set_style_bg_opa(vendingPromoPayBox_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(vendingPromoPayBox_, 1, 0);
+  lv_obj_set_style_border_color(vendingPromoPayBox_, lv_color_hex(0xFDE047), 0);
+  lv_obj_set_style_shadow_width(vendingPromoPayBox_, 0, 0);
+  lv_obj_set_style_pad_all(vendingPromoPayBox_, 0, 0);
+  lv_obj_clear_flag(vendingPromoPayBox_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  vendingPromoBadge_ = lv_obj_create(vendingPromoPayBox_);
+  lv_obj_set_size(vendingPromoBadge_, 58, 22);
+  lv_obj_align(vendingPromoBadge_, LV_ALIGN_LEFT_MID, 4, 0);
+  lv_obj_set_style_radius(vendingPromoBadge_, 5, 0);
+  lv_obj_set_style_bg_color(vendingPromoBadge_, lv_color_hex(0xFACC15), 0);
+  lv_obj_set_style_bg_opa(vendingPromoBadge_, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(vendingPromoBadge_, 0, 0);
+  lv_obj_set_style_pad_all(vendingPromoBadge_, 0, 0);
+  lv_obj_clear_flag(vendingPromoBadge_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+  vendingPromoBadgeLabel_ = lv_label_create(vendingPromoBadge_);
+  lv_label_set_text(vendingPromoBadgeLabel_, "-20%");
+  lv_obj_set_style_text_font(vendingPromoBadgeLabel_, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(vendingPromoBadgeLabel_, lv_color_hex(0x0B111E), 0);
+  lv_obj_center(vendingPromoBadgeLabel_);
+
+  vendingPromoPayLabel_ = lv_label_create(vendingPromoPayBox_);
+  lv_label_set_text(vendingPromoPayLabel_, "");
+  lv_obj_set_width(vendingPromoPayLabel_, 126);
+  lv_obj_set_style_text_align(vendingPromoPayLabel_, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(vendingPromoPayLabel_, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(vendingPromoPayLabel_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_align(vendingPromoPayLabel_, LV_ALIGN_LEFT_MID, 64, 0);
+  lv_obj_add_flag(vendingPromoPayBox_, LV_OBJ_FLAG_HIDDEN);
 
   // Stepper Pair Below Hero Card: [- ຫຼຸດ] (left) and [+ ເພີ່ມ] (right)
   vendingMinusBtn_ = lv_btn_create(vendingGroup_);
@@ -2537,6 +3080,7 @@ void WasherView::buildVendingGroup() {
 void WasherView::refreshSelectModeLayout() {
   const bool isWasher = (deviceMode_ == MODE_WASHER);
   const bool isDryer = (deviceMode_ == MODE_DRYER);
+  const bool isSingleDryer = (deviceMode_ == MODE_SINGLE_DRYER);
   const bool isVending = (deviceMode_ == MODE_VENDING);
 
   for (uint8_t i = 0; i < 3; ++i) {
@@ -2549,6 +3093,10 @@ void WasherView::refreshSelectModeLayout() {
   if (dryerGroup_) {
     if (isDryer) lv_obj_clear_flag(dryerGroup_, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(dryerGroup_, LV_OBJ_FLAG_HIDDEN);
+  }
+  if (singleDryerGroup_) {
+    if (isSingleDryer) lv_obj_clear_flag(singleDryerGroup_, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(singleDryerGroup_, LV_OBJ_FLAG_HIDDEN);
   }
   if (vendingGroup_) {
     if (isVending) lv_obj_clear_flag(vendingGroup_, LV_OBJ_FLAG_HIDDEN);
@@ -2564,6 +3112,13 @@ void WasherView::refreshSelectModeLayout() {
     selectSubTitle_.text(hdrEng.c_str());
     refreshDryerCabinetUi(0, true);
     refreshDryerCabinetUi(1, true);
+  } else if (isSingleDryer) {
+    const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
+    const String hdrLao = "ເຄື່ອງອົບດ່ຽວ #" + d1;
+    const String hdrEng = "Single Dryer #" + d1 + " (Start / Extend)";
+    selectTitle_.text(hdrLao.c_str());
+    selectSubTitle_.text(hdrEng.c_str());
+    refreshSingleDryerUi(true);
   } else if (isVending) {
     selectTitle_.text("ກະລຸນາເລືອກຈຳນວນເງິນທີ່ຕ້ອງການ");
     selectSubTitle_.text("Select amount or adjust with + / -");
@@ -2571,15 +3126,18 @@ void WasherView::refreshSelectModeLayout() {
   } else {
     selectTitle_.text("ເລືອກຈ່າຍເງິນຕາມອຸນຫະພູມທີ່ເລືອກ");
     selectSubTitle_.text("Choose payment by temperature");
+    for (uint8_t i = 0; i < 3; ++i) refreshWasherPriceCard(i);
   }
+  refreshPromoUi();
 }
 
 void WasherView::refreshDryerNumbers() {
-  if (deviceMode_ == MODE_DRYER) {
+  if (deviceMode_ == MODE_DRYER || deviceMode_ == MODE_SINGLE_DRYER) {
     refreshSelectModeLayout();
   } else {
     refreshDryerCabinetUi(0, true);
     refreshDryerCabinetUi(1, true);
+    refreshSingleDryerUi(true);
   }
 }
 
@@ -2714,11 +3272,38 @@ void WasherView::refreshDryerCabinetUi(uint8_t cabIdx, bool forceFull) {
     }
   }
 
+  const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
   if (state == 0) {
     String numOnly = numberFormat(startPrice);
     String priceStr = numOnly + " LAK";
     lv_label_set_text(dryerTimerLabel_[cabIdx], numOnly.c_str());
     lv_label_set_text(dryerActionPrice_[cabIdx], priceStr.c_str());
+
+    uint32_t origUnit = 0;
+    if (hasSlotPromoDiscount(promoState_, cabIdx, startPrice, &origUnit)) {
+      if (dryerActionOrigPrice_[cabIdx]) {
+        String origStr = numberFormat(origUnit);
+        lv_label_set_text(dryerActionOrigPrice_[cabIdx], origStr.c_str());
+        lv_obj_clear_flag(dryerActionOrigPrice_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      }
+      if (dryerPromoBadge_[cabIdx]) {
+        lv_obj_set_style_bg_color(dryerPromoBadge_[cabIdx], lv_color_hex(pal.badgeBg), 0);
+        if (dryerPromoBadgeLabel_[cabIdx]) {
+          char badgeBuf[24];
+          formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
+          lv_label_set_text(dryerPromoBadgeLabel_[cabIdx], badgeBuf);
+          lv_obj_set_style_text_color(dryerPromoBadgeLabel_[cabIdx], lv_color_hex(pal.badgeText), 0);
+        }
+        lv_obj_clear_flag(dryerPromoBadge_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      }
+      lv_obj_set_style_text_color(dryerActionPrice_[cabIdx], lv_color_hex(0xDC2626), 0);
+      lv_obj_align(dryerActionPrice_[cabIdx], LV_ALIGN_BOTTOM_LEFT, 6, -3);
+    } else {
+      if (dryerActionOrigPrice_[cabIdx]) lv_obj_add_flag(dryerActionOrigPrice_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      if (dryerPromoBadge_[cabIdx]) lv_obj_add_flag(dryerPromoBadge_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      lv_obj_set_style_text_color(dryerActionPrice_[cabIdx], lv_color_hex(titleCol), 0);
+      lv_obj_align(dryerActionPrice_[cabIdx], LV_ALIGN_LEFT_MID, 10, 0);
+    }
   } else {
     char tbuf[16];
     snprintf(tbuf, sizeof(tbuf), "%02lu:%02lu", static_cast<unsigned long>(rem / 60U), static_cast<unsigned long>(rem % 60U));
@@ -2734,8 +3319,346 @@ void WasherView::refreshDryerCabinetUi(uint8_t cabIdx, bool forceFull) {
       lv_label_set_text(dryerActionTitle_[cabIdx], shapeLaoText(actTitle.c_str()).c_str());
       String extPriceStr = numberFormat(extBasePrice * m) + " LAK";
       lv_label_set_text(dryerActionPrice_[cabIdx], extPriceStr.c_str());
+
+      uint32_t origUnit = 0;
+      if (hasSlotPromoDiscount(promoState_, static_cast<uint8_t>(cabIdx + 2), extBasePrice, &origUnit)) {
+        if (dryerActionOrigPrice_[cabIdx]) {
+          String origStr = numberFormat(origUnit * m);
+          lv_label_set_text(dryerActionOrigPrice_[cabIdx], origStr.c_str());
+          lv_obj_clear_flag(dryerActionOrigPrice_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+        }
+        if (dryerPromoBadge_[cabIdx]) {
+          lv_obj_set_style_bg_color(dryerPromoBadge_[cabIdx], lv_color_hex(pal.badgeBg), 0);
+          if (dryerPromoBadgeLabel_[cabIdx]) {
+            char badgeBuf[24];
+            formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
+            lv_label_set_text(dryerPromoBadgeLabel_[cabIdx], badgeBuf);
+            lv_obj_set_style_text_color(dryerPromoBadgeLabel_[cabIdx], lv_color_hex(pal.badgeText), 0);
+          }
+          lv_obj_clear_flag(dryerPromoBadge_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_obj_set_style_text_color(dryerActionPrice_[cabIdx], lv_color_hex(0xDC2626), 0);
+        lv_obj_align(dryerActionPrice_[cabIdx], LV_ALIGN_BOTTOM_LEFT, 6, -3);
+      } else {
+        if (dryerActionOrigPrice_[cabIdx]) lv_obj_add_flag(dryerActionOrigPrice_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+        if (dryerPromoBadge_[cabIdx]) lv_obj_add_flag(dryerPromoBadge_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_color(dryerActionPrice_[cabIdx], lv_color_hex(titleCol), 0);
+        lv_obj_align(dryerActionPrice_[cabIdx], LV_ALIGN_LEFT_MID, 10, 0);
+      }
+    } else {
+      if (dryerActionOrigPrice_[cabIdx]) lv_obj_add_flag(dryerActionOrigPrice_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      if (dryerPromoBadge_[cabIdx]) lv_obj_add_flag(dryerPromoBadge_[cabIdx], LV_OBJ_FLAG_HIDDEN);
+      lv_obj_set_style_text_color(dryerActionPrice_[cabIdx], lv_color_hex(0x475569), 0);
+      lv_obj_align(dryerActionPrice_[cabIdx], LV_ALIGN_LEFT_MID, 10, 0);
     }
   }
+}
+
+void WasherView::refreshSingleDryerUi(bool forceFull) {
+  if (!singleDryerCard_) return;
+  const uint32_t rem = dryerRemSec_[0];
+  const uint8_t state = (rem == 0) ? 0 : (rem <= 240 ? 2 : 1);
+  const uint32_t startPrice = prices_[0] > 0 ? prices_[0] : 30000;
+  const uint32_t extBasePrice = prices_[1] > 0 ? prices_[1] : 5000;
+  const uint16_t startMins = (settings_ && settings_->singleDryerDurationMinutes[0] > 0) ? settings_->singleDryerDurationMinutes[0] : 28;
+  const uint16_t extMins = (settings_ && settings_->singleDryerDurationMinutes[1] > 0) ? settings_->singleDryerDurationMinutes[1] : 5;
+  const String dNo = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : String("1");
+
+  if (singleDryerNumLabel_) {
+    String numTxt = "#" + dNo;
+    lv_label_set_text(singleDryerNumLabel_, numTxt.c_str());
+  }
+
+  if (forceFull || singleDryerLastState_ != state) {
+    singleDryerLastState_ = state;
+    if (state == 0) {
+      dryerMult_[0] = 1;
+      lv_obj_set_style_border_color(singleDryerCard_, lv_color_hex(0xD32F2F), 0);
+      if (singleDryerStatusPill_) lv_obj_set_style_bg_color(singleDryerStatusPill_, lv_color_hex(0x2E7D32), 0);
+      if (singleDryerStatusLabel_) {
+        lv_obj_set_style_text_font(singleDryerStatusLabel_, &notosanslao_shaped_20, 0);
+        lv_label_set_text(singleDryerStatusLabel_, shapeLaoText("ວ່າງ").c_str());
+        lv_obj_set_style_text_color(singleDryerStatusLabel_, lv_color_hex(0xFFFFFF), 0);
+      }
+      if (singleDryerIconRing_) lv_obj_set_style_border_color(singleDryerIconRing_, lv_color_hex(0xD32F2F), 0);
+      if (singleDryerIconLabel_) {
+        String mStr = String(startMins) + "m";
+        lv_label_set_text(singleDryerIconLabel_, mStr.c_str());
+        lv_obj_set_style_text_color(singleDryerIconLabel_, lv_color_hex(0xB71C1C), 0);
+      }
+      lv_obj_set_style_text_color(singleDryerMainLabel_, lv_color_hex(0xB71C1C), 0);
+      if (singleDryerSubLabel_) {
+        String info = "ກີບ (ອົບ " + String(startMins) + " ນາທີ)";
+        lv_label_set_text(singleDryerSubLabel_, shapeLaoText(info.c_str()).c_str());
+        lv_obj_set_style_text_color(singleDryerSubLabel_, lv_color_hex(0x64748B), 0);
+      }
+
+      if (singleDryerMultRow_) lv_obj_add_flag(singleDryerMultRow_, LV_OBJ_FLAG_HIDDEN);
+      if (singleDryerReadyStrip_) {
+        lv_obj_clear_flag(singleDryerReadyStrip_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(singleDryerReadyStrip_, lv_color_hex(0xE8F5E9), 0);
+        lv_obj_set_style_border_color(singleDryerReadyStrip_, lv_color_hex(0x81C784), 0);
+      }
+      if (singleDryerReadyLabel_) {
+        lv_label_set_text(singleDryerReadyLabel_, shapeLaoText("ກົດປຸ່ມດ້ານລຸ່ມເພື່ອເລີ່ມອົບ").c_str());
+        lv_obj_set_style_text_color(singleDryerReadyLabel_, lv_color_hex(0x1B5E20), 0);
+      }
+
+      if (singleDryerActionShadow_) lv_obj_set_style_bg_color(singleDryerActionShadow_, lv_color_hex(0x7F0000), 0);
+      lv_obj_set_style_bg_color(singleDryerActionBtn_, lv_color_hex(0xEF5350), 0);
+      lv_obj_set_style_bg_grad_color(singleDryerActionBtn_, lv_color_hex(0xD32F2F), 0);
+      lv_obj_set_style_border_color(singleDryerActionBtn_, lv_color_hex(0xFFCDD2), 0);
+      String btnLbl = "ກົດເລີ່ມອົບ ເຄື່ອງອົບດ່ຽວ #" + dNo;
+      lv_label_set_text(singleDryerActionTitle_, shapeLaoText(btnLbl.c_str()).c_str());
+      if (singleDryerActionPayBadge_) lv_obj_clear_flag(singleDryerActionPayBadge_, LV_OBJ_FLAG_HIDDEN);
+    } else if (state == 1) {
+      lv_obj_set_style_border_color(singleDryerCard_, lv_color_hex(0xD32F2F), 0);
+      if (singleDryerStatusPill_) lv_obj_set_style_bg_color(singleDryerStatusPill_, lv_color_hex(0xD32F2F), 0);
+      if (singleDryerStatusLabel_) {
+        lv_obj_set_style_text_font(singleDryerStatusLabel_, &notosanslao_shaped_20, 0);
+        lv_label_set_text(singleDryerStatusLabel_, shapeLaoText("ກຳລັງອົບ").c_str());
+        lv_obj_set_style_text_color(singleDryerStatusLabel_, lv_color_hex(0xFFFFFF), 0);
+      }
+      if (singleDryerIconRing_) lv_obj_set_style_border_color(singleDryerIconRing_, lv_color_hex(0xD32F2F), 0);
+      if (singleDryerIconLabel_) {
+        lv_label_set_text(singleDryerIconLabel_, "HOT");
+        lv_obj_set_style_text_color(singleDryerIconLabel_, lv_color_hex(0xB71C1C), 0);
+      }
+      lv_obj_set_style_text_color(singleDryerMainLabel_, lv_color_hex(0xB71C1C), 0);
+      if (singleDryerSubLabel_) {
+        lv_label_set_text(singleDryerSubLabel_, shapeLaoText("ເວລາອົບທີ່ເຫຼືອ").c_str());
+        lv_obj_set_style_text_color(singleDryerSubLabel_, lv_color_hex(0xB71C1C), 0);
+      }
+
+      if (singleDryerReadyStrip_) lv_obj_add_flag(singleDryerReadyStrip_, LV_OBJ_FLAG_HIDDEN);
+      if (singleDryerMultRow_) lv_obj_clear_flag(singleDryerMultRow_, LV_OBJ_FLAG_HIDDEN);
+
+      if (singleDryerActionShadow_) lv_obj_set_style_bg_color(singleDryerActionShadow_, lv_color_hex(0x7F0000), 0);
+      lv_obj_set_style_bg_color(singleDryerActionBtn_, lv_color_hex(0xEF5350), 0);
+      lv_obj_set_style_bg_grad_color(singleDryerActionBtn_, lv_color_hex(0xD32F2F), 0);
+      lv_obj_set_style_border_color(singleDryerActionBtn_, lv_color_hex(0xFFCDD2), 0);
+      if (singleDryerActionPayBadge_) lv_obj_clear_flag(singleDryerActionPayBadge_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_obj_set_style_border_color(singleDryerCard_, lv_color_hex(0x0284C7), 0);
+      if (singleDryerStatusPill_) lv_obj_set_style_bg_color(singleDryerStatusPill_, lv_color_hex(0x0284C7), 0);
+      if (singleDryerStatusLabel_) {
+        lv_obj_set_style_text_font(singleDryerStatusLabel_, &lv_font_montserrat_14, 0);
+        lv_label_set_text(singleDryerStatusLabel_, "COOL-DOWN");
+        lv_obj_set_style_text_color(singleDryerStatusLabel_, lv_color_hex(0xFFFFFF), 0);
+      }
+      if (singleDryerIconRing_) lv_obj_set_style_border_color(singleDryerIconRing_, lv_color_hex(0x0284C7), 0);
+      if (singleDryerIconLabel_) {
+        lv_label_set_text(singleDryerIconLabel_, "COOL");
+        lv_obj_set_style_text_color(singleDryerIconLabel_, lv_color_hex(0x0284C7), 0);
+      }
+      lv_obj_set_style_text_color(singleDryerMainLabel_, lv_color_hex(0x0284C7), 0);
+      if (singleDryerSubLabel_) {
+        lv_label_set_text(singleDryerSubLabel_, shapeLaoText("ລົມເຢັນ 4 ນາທີສຸດທ້າຍ").c_str());
+        lv_obj_set_style_text_color(singleDryerSubLabel_, lv_color_hex(0x0284C7), 0);
+      }
+
+      if (singleDryerMultRow_) lv_obj_add_flag(singleDryerMultRow_, LV_OBJ_FLAG_HIDDEN);
+      if (singleDryerReadyStrip_) {
+        lv_obj_clear_flag(singleDryerReadyStrip_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(singleDryerReadyStrip_, lv_color_hex(0xE0F2FE), 0);
+        lv_obj_set_style_border_color(singleDryerReadyStrip_, lv_color_hex(0x7DD3FC), 0);
+      }
+      if (singleDryerReadyLabel_) {
+        lv_label_set_text(singleDryerReadyLabel_, shapeLaoText("ງົດຮັບຊຳລະເງິນຕໍ່ເວລາ").c_str());
+        lv_obj_set_style_text_color(singleDryerReadyLabel_, lv_color_hex(0x0369A1), 0);
+      }
+
+      if (singleDryerActionShadow_) lv_obj_set_style_bg_color(singleDryerActionShadow_, lv_color_hex(0x475569), 0);
+      lv_obj_set_style_bg_color(singleDryerActionBtn_, lv_color_hex(0x94A3B8), 0);
+      lv_obj_set_style_bg_grad_color(singleDryerActionBtn_, lv_color_hex(0x64748B), 0);
+      lv_obj_set_style_border_color(singleDryerActionBtn_, lv_color_hex(0xCBD5E1), 0);
+      lv_label_set_text(singleDryerActionTitle_, shapeLaoText("ລໍຖ້າຈົບຮອບອົບ (COOL-DOWN)").c_str());
+      lv_label_set_text(singleDryerActionPrice_, "COOL-DOWN (4m)");
+      lv_obj_set_style_text_color(singleDryerActionPrice_, lv_color_hex(0x475569), 0);
+      if (singleDryerActionPayBadge_) lv_obj_add_flag(singleDryerActionPayBadge_, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+
+  const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
+  uint32_t origTotal = 0;
+  bool showPromo = false;
+
+  if (state == 0) {
+    String numOnly = numberFormat(startPrice);
+    String priceStr = numOnly + " LAK";
+    lv_label_set_text(singleDryerMainLabel_, numOnly.c_str());
+    lv_label_set_text(singleDryerActionPrice_, priceStr.c_str());
+    uint32_t origUnit = 0;
+    if (hasSlotPromoDiscount(promoState_, 0, startPrice, &origUnit)) {
+      origTotal = origUnit;
+      showPromo = true;
+    }
+  } else {
+    char tbuf[16];
+    snprintf(tbuf, sizeof(tbuf), "%02lu:%02lu", static_cast<unsigned long>(rem / 60U), static_cast<unsigned long>(rem % 60U));
+    lv_label_set_text(singleDryerMainLabel_, tbuf);
+    if (state == 1) {
+      uint8_t m = dryerMult_[0];
+      if (m < 1) m = 1;
+      if (m > 10) m = 10;
+      char mbuf[24];
+      snprintf(mbuf, sizeof(mbuf), "x%u (+%um)", static_cast<unsigned>(m), static_cast<unsigned>(m * extMins));
+      lv_label_set_text(singleDryerMultLabel_, mbuf);
+      String actTitle = "ກົດຕໍ່ເວລາ ເຄື່ອງອົບດ່ຽວ #" + dNo + " (x" + String(m) + ")";
+      lv_label_set_text(singleDryerActionTitle_, shapeLaoText(actTitle.c_str()).c_str());
+      String extPriceStr = numberFormat(extBasePrice * m) + " LAK";
+      lv_label_set_text(singleDryerActionPrice_, extPriceStr.c_str());
+      uint32_t origUnit = 0;
+      if (hasSlotPromoDiscount(promoState_, 1, extBasePrice, &origUnit)) {
+        origTotal = origUnit * m;
+        showPromo = true;
+      }
+    }
+  }
+
+  if (showPromo) {
+    lv_obj_set_width(singleDryerMainLabel_, 230);
+    lv_obj_set_width(singleDryerSubLabel_, 230);
+    String origStr = numberFormat(origTotal) + " LAK";
+    if (singleDryerPromoBadge_) {
+      lv_obj_set_style_bg_color(singleDryerPromoBadge_, lv_color_hex(pal.badgeBg), 0);
+      if (singleDryerPromoBadgeLabel_) {
+        char badgeBuf[24];
+        formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
+        lv_label_set_text(singleDryerPromoBadgeLabel_, badgeBuf);
+        lv_obj_set_style_text_color(singleDryerPromoBadgeLabel_, lv_color_hex(pal.badgeText), 0);
+      }
+      lv_obj_clear_flag(singleDryerPromoBadge_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (singleDryerOrigPriceLabel_) {
+      lv_label_set_text(singleDryerOrigPriceLabel_, origStr.c_str());
+      lv_obj_clear_flag(singleDryerOrigPriceLabel_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (singleDryerActionOrigPrice_) {
+      lv_label_set_text(singleDryerActionOrigPrice_, origStr.c_str());
+      lv_obj_clear_flag(singleDryerActionOrigPrice_, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_set_style_text_color(singleDryerActionPrice_, lv_color_hex(0xDC2626), 0);
+  } else {
+    lv_obj_set_width(singleDryerMainLabel_, 350);
+    lv_obj_set_width(singleDryerSubLabel_, 350);
+    if (singleDryerPromoBadge_) lv_obj_add_flag(singleDryerPromoBadge_, LV_OBJ_FLAG_HIDDEN);
+    if (singleDryerOrigPriceLabel_) lv_obj_add_flag(singleDryerOrigPriceLabel_, LV_OBJ_FLAG_HIDDEN);
+    if (singleDryerActionOrigPrice_) lv_obj_add_flag(singleDryerActionOrigPrice_, LV_OBJ_FLAG_HIDDEN);
+    if (state != 2) {
+      lv_obj_set_style_text_color(singleDryerActionPrice_, lv_color_hex(0xB71C1C), 0);
+    }
+  }
+}
+
+void WasherView::refreshWasherPriceCard(uint8_t idx) {
+  if (idx >= 3) return;
+  const uint32_t price = prices_[idx];
+  String text = (price > 0) ? (numberFormat(price) + " LAK") : String("-- LAK");
+  priceLabels_[idx].text(text.c_str());
+
+  uint32_t origPrice = 0;
+  if (hasSlotPromoDiscount(promoState_, idx, price, &origPrice)) {
+    const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
+    priceLabels_[idx].textColor(0xDC2626);
+    priceLabels_[idx].align(Align::TopCenter, 0, 4);
+    if (priceRibbonLabels_[idx]) {
+      String origStr = numberFormat(origPrice) + " LAK";
+      lv_label_set_text(priceRibbonLabels_[idx], origStr.c_str());
+      lv_obj_set_style_text_decor(priceRibbonLabels_[idx], LV_TEXT_DECOR_STRIKETHROUGH, 0);
+    }
+    if (washerPromoBadge_[idx]) {
+      lv_obj_set_style_bg_color(washerPromoBadge_[idx], lv_color_hex(pal.badgeBg), 0);
+      if (washerPromoBadgeLabel_[idx]) {
+        char badgeBuf[24];
+        formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
+        lv_label_set_text(washerPromoBadgeLabel_[idx], badgeBuf);
+        lv_obj_set_style_text_color(washerPromoBadgeLabel_[idx], lv_color_hex(pal.badgeText), 0);
+      }
+      lv_obj_clear_flag(washerPromoBadge_[idx], LV_OBJ_FLAG_HIDDEN);
+    }
+  } else {
+    priceLabels_[idx].textColor(0x0B2239);
+    priceLabels_[idx].align(Align::TopCenter, 0, 6);
+    if (priceRibbonLabels_[idx]) {
+      lv_label_set_text(priceRibbonLabels_[idx], "PRICE");
+      lv_obj_set_style_text_decor(priceRibbonLabels_[idx], LV_TEXT_DECOR_NONE, 0);
+    }
+    if (washerPromoBadge_[idx]) {
+      lv_obj_add_flag(washerPromoBadge_[idx], LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+}
+
+void WasherView::refreshPromoUi() {
+  const bool showBanner = promoState_.active && promoState_.showBanner;
+  const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
+  char fullBadge[24];
+  char compactBadge[24];
+  formatAsciiPromoBadge(promoState_, fullBadge, sizeof(fullBadge), false);
+  formatAsciiPromoBadge(promoState_, compactBadge, sizeof(compactBadge), true);
+  const char* rawText = (promoState_.text[0] != '\0') ? promoState_.text : "ໂປຣໂມຊັ້ນພິເສດ";
+  const String shapedText = shapeLaoText(rawText);
+
+  if (homePromoBar_) {
+    if (showBanner) {
+      lv_obj_set_style_bg_color(homePromoBar_, lv_color_hex(pal.bg), 0);
+      lv_obj_set_style_border_color(homePromoBar_, lv_color_hex(pal.border), 0);
+      if (homePromoBadge_) lv_obj_set_style_bg_color(homePromoBadge_, lv_color_hex(pal.badgeBg), 0);
+      if (homePromoBadgeLabel_) {
+        lv_label_set_text(homePromoBadgeLabel_, fullBadge);
+        lv_obj_set_style_text_color(homePromoBadgeLabel_, lv_color_hex(pal.badgeText), 0);
+      }
+      if (homePromoText_) {
+        lv_label_set_text(homePromoText_, shapedText.c_str());
+        lv_obj_set_style_text_color(homePromoText_, lv_color_hex(pal.text), 0);
+      }
+      lv_obj_clear_flag(homePromoBar_, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_move_foreground(homePromoBar_);
+    } else {
+      lv_obj_add_flag(homePromoBar_, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+
+  if (selectPromoPill_) {
+    if (showBanner) {
+      lv_obj_set_style_bg_color(selectPromoPill_, lv_color_hex(pal.bg), 0);
+      lv_obj_set_style_border_color(selectPromoPill_, lv_color_hex(pal.border), 0);
+      if (selectPromoBadge_) lv_obj_set_style_bg_color(selectPromoBadge_, lv_color_hex(pal.badgeBg), 0);
+      if (selectPromoBadgeLabel_) {
+        lv_label_set_text(selectPromoBadgeLabel_, compactBadge);
+        lv_obj_set_style_text_color(selectPromoBadgeLabel_, lv_color_hex(pal.badgeText), 0);
+      }
+      if (selectPromoText_) {
+        lv_label_set_text(selectPromoText_, shapedText.c_str());
+        lv_obj_set_style_text_color(selectPromoText_, lv_color_hex(pal.text), 0);
+      }
+      lv_obj_clear_flag(selectPromoPill_, LV_OBJ_FLAG_HIDDEN);
+      selectSubTitle_.hidden(true);
+    } else {
+      lv_obj_add_flag(selectPromoPill_, LV_OBJ_FLAG_HIDDEN);
+      selectSubTitle_.hidden(false);
+    }
+  }
+
+  for (uint8_t i = 0; i < 3; ++i) {
+    refreshWasherPriceCard(i);
+  }
+  refreshDryerCabinetUi(0, true);
+  refreshDryerCabinetUi(1, true);
+  refreshSingleDryerUi(true);
+  refreshVendingUi();
+
+  if (currentPage_ == Page::SelectBank) {
+    updateSelectBankInfo(qrSelectedOption_);
+  } else if (currentPage_ == Page::QrCode) {
+    updateQrInfo(qrSelectedOption_);
+  }
+}
+
+void WasherView::setPromo(const PromoState& promo) {
+  promoState_ = promo;
+  refreshPromoUi();
 }
 
 uint32_t WasherView::effectiveVendingStep() const {
@@ -2810,15 +3733,45 @@ void WasherView::refreshVendingUi() {
   if (!vendingAmountLabel_) return;
   String amtStr = numberFormat(vendingAmount_);
   lv_label_set_text(vendingAmountLabel_, amtStr.c_str());
+
+  const uint32_t finalPay = promoState_.computeVendingPromoPrice(vendingAmount_);
+  if (promoState_.active && finalPay < vendingAmount_ && vendingPromoPayBox_) {
+    const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
+    lv_obj_align(vendingAmountLabel_, LV_ALIGN_TOP_MID, 0, 6);
+    if (vendingUnitLabel_) lv_obj_add_flag(vendingUnitLabel_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_color(vendingPromoPayBox_, lv_color_hex(pal.bg), 0);
+    lv_obj_set_style_border_color(vendingPromoPayBox_, lv_color_hex(pal.border), 0);
+    if (vendingPromoBadge_) lv_obj_set_style_bg_color(vendingPromoBadge_, lv_color_hex(pal.badgeBg), 0);
+    if (vendingPromoBadgeLabel_) {
+      char badgeBuf[24];
+      formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
+      lv_label_set_text(vendingPromoBadgeLabel_, badgeBuf);
+      lv_obj_set_style_text_color(vendingPromoBadgeLabel_, lv_color_hex(pal.badgeText), 0);
+    }
+    if (vendingPromoPayLabel_) {
+      String payStr = "ຈ່າຍ " + numberFormat(finalPay) + " ₭";
+      lv_label_set_text(vendingPromoPayLabel_, shapeLaoText(payStr.c_str()).c_str());
+      lv_obj_set_style_text_color(vendingPromoPayLabel_, lv_color_hex(pal.text), 0);
+    }
+    lv_obj_clear_flag(vendingPromoPayBox_, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_align(vendingAmountLabel_, LV_ALIGN_CENTER, 0, -10);
+    if (vendingUnitLabel_) lv_obj_clear_flag(vendingUnitLabel_, LV_OBJ_FLAG_HIDDEN);
+    if (vendingPromoPayBox_) lv_obj_add_flag(vendingPromoPayBox_, LV_OBJ_FLAG_HIDDEN);
+  }
 }
 
 void WasherView::setDeviceMode(uint8_t mode) {
-  if (mode > MODE_VENDING) mode = MODE_WASHER;
+  if (mode > MODE_SINGLE_DRYER) mode = MODE_WASHER;
   deviceMode_ = mode;
   if (settings_) settings_->deviceMode = mode;
+  if (deviceMode_ == MODE_SINGLE_DRYER && selectedOptionTab_ >= 2) {
+    selectedOptionTab_ = 0;
+  }
   refreshSelectModeLayout();
   updateModeSelectorUi();
   updateOptionTabDisplay();
+  refreshTimerTabUi();
 }
 
 void WasherView::setDryerRemaining(uint8_t cabIdx, uint32_t seconds) {
@@ -2826,6 +3779,8 @@ void WasherView::setDryerRemaining(uint8_t cabIdx, uint32_t seconds) {
   dryerRemSec_[cabIdx] = seconds;
   if (deviceMode_ == MODE_DRYER) {
     refreshDryerCabinetUi(cabIdx, false);
+  } else if (deviceMode_ == MODE_SINGLE_DRYER && cabIdx == 0) {
+    refreshSingleDryerUi(false);
   }
 }
 
@@ -2840,7 +3795,7 @@ void WasherView::setSuccessText(const char* text) {
 }
 
 void WasherView::updateModeSelectorUi() {
-  for (uint8_t m = 0; m < 3; ++m) {
+  for (uint8_t m = 0; m < 4; ++m) {
     if (modeBtns_[m]) {
       lv_obj_set_style_bg_color(modeBtns_[m], lv_color_hex(m == deviceMode_ ? 0x20A765 : 0x263746), 0);
     }
@@ -3166,20 +4121,23 @@ void WasherView::buildSettings() {
   lv_textarea_set_max_length(pinInput_, 8);
   makeLabel(pinTab, "ກົດ SAVE ເພື່ອບັນທຶກ", 12, 115, &notosanslao_shaped_25);
 
-  // New OPTION Tab: 3-Mode Selector Bar + Option Selector (1..4) + Pulse Count Adjuster + Pulse Timing (ON/OFF ms)
+  // New OPTION Tab: 4-Mode Selector Bar + Option Selector (1..4) + Pulse Count Adjuster + Pulse Timing (ON/OFF ms)
   lv_obj_set_style_pad_all(optionTab, 4, 0);
   lv_obj_clear_flag(optionTab, LV_OBJ_FLAG_SCROLLABLE);
 
-  const char* modeTitles[3] = {"ຕູ້ຊັກ", "ຕູ້ອົບຄູ່", "ຂາຍສິນຄ້າ"};
-  for (uint8_t m = 0; m < 3; ++m) {
+  static const uint8_t kModeOrder[4] = {MODE_WASHER, MODE_DRYER, MODE_SINGLE_DRYER, MODE_VENDING};
+  static const char* kModeTitles[4] = {"ຕູ້ຊັກ", "ອົບຄູ່", "ອົບດ່ຽວ", "ຂາຍສິນຄ້າ"};
+  for (uint8_t idx = 0; idx < 4; ++idx) {
+    const uint8_t m = kModeOrder[idx];
     modeBtns_[m] = lv_btn_create(optionTab);
-    lv_obj_set_size(modeBtns_[m], 146, 28);
-    lv_obj_set_pos(modeBtns_[m], 8 + m * 151, 0);
+    lv_obj_set_size(modeBtns_[m], 108, 28);
+    lv_obj_set_pos(modeBtns_[m], 8 + idx * 114, 0);
+    lv_obj_set_style_pad_all(modeBtns_[m], 0, 0);
     lv_obj_set_style_radius(modeBtns_[m], 6, 0);
     lv_obj_set_style_bg_color(modeBtns_[m], lv_color_hex(m == deviceMode_ ? 0x20A765 : 0x263746), 0);
     lv_obj_add_event_cb(modeBtns_[m], modeBtnEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(m)));
     lv_obj_t* mLbl = lv_label_create(modeBtns_[m]);
-    lv_label_set_text(mLbl, shapeLaoText(modeTitles[m]).c_str());
+    lv_label_set_text(mLbl, shapeLaoText(kModeTitles[idx]).c_str());
     lv_obj_set_style_text_font(mLbl, &notosanslao_shaped_20, 0);
     lv_obj_set_style_text_color(mLbl, lv_color_hex(0xFFFFFF), 0);
     lv_obj_center(mLbl);
@@ -3386,16 +4344,14 @@ void WasherView::buildSettings() {
   String timeOptions;
   for (uint16_t n = 1; n <= 180; ++n) { if (n > 1) timeOptions += '\n'; timeOptions += n; }
   for (uint8_t i = 0; i < 4; ++i) {
-    makeLabel(timerTab, ("OPTION " + String(i + 1)).c_str(), 8, 6 + i * 48);
+    timerRowOptLabels_[i] = makeLabel(timerTab, ("OPTION " + String(i + 1)).c_str(), 8, 6 + i * 48);
     timeDropdown_[i] = lv_dropdown_create(timerTab);
     lv_dropdown_set_options(timeDropdown_[i], timeOptions.c_str());
-    uint16_t initDur = (deviceMode_ == MODE_DRYER) ? settings_->dryerDurationMinutes[i] : settings_->durationMinutes[i];
-    if (initDur < 1) initDur = 1;
-    lv_dropdown_set_selected(timeDropdown_[i], initDur - 1);
     lv_obj_set_size(timeDropdown_[i], 120, 38);
     lv_obj_set_pos(timeDropdown_[i], 130, i * 48);
     makeLabel(timerTab, "ນາທີ", 270, 6 + i * 48, &notosanslao_shaped_25);
   }
+  refreshTimerTabUi();
 
   lv_obj_set_style_pad_all(displayTab, 8, 0);
   lv_obj_clear_flag(displayTab, LV_OBJ_FLAG_SCROLLABLE);
@@ -3629,6 +4585,9 @@ void WasherView::show(Page page) {
     dryerMult_[0] = 1;
     dryerMult_[1] = 1;
   }
+  if (page == Page::Home) {
+    refreshPromoUi();
+  }
   if (page == Page::Select) {
     refreshSelectModeLayout();
   }
@@ -3640,6 +4599,9 @@ void WasherView::show(Page page) {
   if (page == Page::Settings && prevPage != Page::WifiScan && settings_) {
     settings_->load();
     deviceMode_ = settings_->deviceMode;
+    if (deviceMode_ == MODE_SINGLE_DRYER && selectedOptionTab_ >= 2) {
+      selectedOptionTab_ = 0;
+    }
     if (terminalInput_) lv_textarea_set_text(terminalInput_, settings_->terminalId.c_str());
     if (pinInput_) lv_textarea_set_text(pinInput_, settings_->settingsPin.c_str());
     if (wifiSsidInput_) lv_textarea_set_text(wifiSsidInput_, settings_->wifiSsid.c_str());
@@ -3658,13 +4620,7 @@ void WasherView::show(Page page) {
     if (brightnessValue_) lv_label_set_text_fmt(brightnessValue_, "%u", settings_->brightness);
     if (volumeSlider_) lv_slider_set_value(volumeSlider_, settings_->volume, LV_ANIM_OFF);
     if (volumeValue_) lv_label_set_text_fmt(volumeValue_, "%u%%", settings_->volume);
-    for (uint8_t i = 0; i < 4; ++i) {
-      if (timeDropdown_[i]) {
-        uint16_t dur = (deviceMode_ == MODE_DRYER) ? settings_->dryerDurationMinutes[i] : settings_->durationMinutes[i];
-        if (dur < 1) dur = 1;
-        lv_dropdown_set_selected(timeDropdown_[i], dur - 1);
-      }
-    }
+    refreshTimerTabUi();
     updateModeSelectorUi();
     updateOptionTabDisplay();
   }
@@ -3973,12 +4929,13 @@ void WasherView::setPrice(uint8_t option, uint32_t price) {
   if (option < 1 || option > 4) return;
   prices_[option - 1] = price;
   if (option <= 3) {
-    String text = numberFormat(price) + " LAK";
-    priceLabels_[option - 1].text(text.c_str());
+    refreshWasherPriceCard(option - 1);
   }
   if (deviceMode_ == MODE_DRYER) {
     refreshDryerCabinetUi(0, true);
     refreshDryerCabinetUi(1, true);
+  } else if (deviceMode_ == MODE_SINGLE_DRYER) {
+    refreshSingleDryerUi(true);
   }
   if (option == qrSelectedOption_) {
     if (currentPage_ == Page::QrCode) updateQrInfo(option);
@@ -3990,17 +4947,26 @@ void WasherView::setSelectBankOption(uint8_t option) {
   if (option < 1 || option > 4) return;
   qrSelectedOption_ = option;
   const uint32_t barColors[4] = {0x005CB3, 0xD68F00, 0xCC2900, 0x7C3AED};
+  uint32_t barCol = barColors[option - 1];
+  if (deviceMode_ == MODE_SINGLE_DRYER) {
+    barCol = (option == 1) ? 0xB71C1C : 0xD97706;
+  }
   if (selectBankBottomBar_) {
-    lv_obj_set_style_bg_color(selectBankBottomBar_, lv_color_hex(barColors[option - 1]), 0);
+    lv_obj_set_style_bg_color(selectBankBottomBar_, lv_color_hex(barCol), 0);
   }
   updateSelectBankInfo(option);
 }
 
 void WasherView::updateSelectBankInfo(uint8_t option) {
   if (option < 1 || option > 4) return;
-  uint32_t dispPrice = (deviceMode_ == MODE_VENDING || customAmount_ > 0) ? customAmount_ : prices_[option - 1];
-  if (deviceMode_ == MODE_WASHER) {
-    dispPrice = prices_[option - 1];
+  uint32_t dispPrice = prices_[option - 1];
+  uint32_t rawVendingAmt = (customAmount_ > 0) ? customAmount_ : vendingAmount_;
+  if (deviceMode_ == MODE_VENDING) {
+    dispPrice = promoState_.computeVendingPromoPrice(rawVendingAmt);
+  } else if (deviceMode_ == MODE_DRYER) {
+    dispPrice = (customAmount_ > 0) ? customAmount_ : ((prices_[option - 1] > 0) ? prices_[option - 1] : ((option <= 2) ? 30000 : 5000));
+  } else if (deviceMode_ == MODE_SINGLE_DRYER) {
+    dispPrice = (customAmount_ > 0) ? customAmount_ : ((prices_[option - 1] > 0) ? prices_[option - 1] : ((option == 1) ? 30000 : 5000));
   }
   String priceText = numberFormat(dispPrice) + " LAK";
   char buf[256];
@@ -4017,8 +4983,23 @@ void WasherView::updateSelectBankInfo(uint8_t option) {
     } else {
       snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
     }
+  } else if (deviceMode_ == MODE_SINGLE_DRYER) {
+    const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
+    String dName = (option == 1)
+                       ? ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ເລີ່ມອົບ)")
+                       : ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ຕໍ່ເວລາ)");
+    if (option == 2 && activeMultiplier_ > 1) {
+      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(activeMultiplier_), priceText.c_str());
+    } else {
+      snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
+    }
   } else if (deviceMode_ == MODE_VENDING) {
-    snprintf(buf, sizeof(buf), "ຊຳລະຄ່າສິນຄ້າ/ບໍລິການ | ລາຄາ: %s", priceText.c_str());
+    if (dispPrice < rawVendingAmt) {
+      String credText = numberFormat(rawVendingAmt);
+      snprintf(buf, sizeof(buf), "ຊຳລະ: %s (ເຄຣດິດ %s)", priceText.c_str(), credText.c_str());
+    } else {
+      snprintf(buf, sizeof(buf), "ຊຳລະຄ່າສິນຄ້າ/ບໍລິການ | ລາຄາ: %s", priceText.c_str());
+    }
   } else {
     const char* tempNames[4] = {"ນ້ຳເຢັນ COLD", "ນ້ຳອຸ່ນ WARM", "ນ້ຳຮ້ອນ HOT", "ພິເສດ EXTRA"};
     snprintf(buf, sizeof(buf), "ອຸນຫະພູມ: %s | ລາຄາ/Price: %s",
@@ -4072,50 +5053,60 @@ void WasherView::setQrOption(uint8_t option) {
   const uint32_t subColors[4] = {0x38BDF8, 0xFBBF24, 0xFB923C, 0xA78BFA};
   const uint32_t haloColors[4] = {0xE0F2FE, 0xFEF3C7, 0xFFEDD5, 0xEDE9FE};
   uint8_t idx = option - 1;
+  uint32_t barCol = barColors[idx];
+  uint32_t mainCol = mainColors[idx];
+  uint32_t subCol = subColors[idx];
+  uint32_t haloCol = haloColors[idx];
+  if (deviceMode_ == MODE_SINGLE_DRYER) {
+    barCol = (option == 1) ? 0xB71C1C : 0xD97706;
+    mainCol = (option == 1) ? 0xD32F2F : 0xF59E0B;
+    subCol = (option == 1) ? 0xFB7185 : 0xFBBF24;
+    haloCol = (option == 1) ? 0xFEE2E2 : 0xFEF3C7;
+  }
 
   if (qrBottomBar_) {
-    lv_obj_set_style_bg_color(qrBottomBar_, lv_color_hex(barColors[idx]), 0);
+    lv_obj_set_style_bg_color(qrBottomBar_, lv_color_hex(barCol), 0);
   }
   if (qrLoadingBox_) {
-    lv_obj_set_style_border_color(qrLoadingBox_, lv_color_hex(mainColors[idx]), 0);
+    lv_obj_set_style_border_color(qrLoadingBox_, lv_color_hex(mainCol), 0);
   }
   if (qrCard_) {
-    lv_obj_set_style_border_color(qrCard_, lv_color_hex(mainColors[idx]), 0);
+    lv_obj_set_style_border_color(qrCard_, lv_color_hex(mainCol), 0);
   }
   if (qrLoadingHalo_) {
-    lv_obj_set_style_bg_color(qrLoadingHalo_, lv_color_hex(haloColors[idx]), 0);
+    lv_obj_set_style_bg_color(qrLoadingHalo_, lv_color_hex(haloCol), 0);
   }
   if (qrLoadingArc_) {
-    lv_obj_set_style_arc_color(qrLoadingArc_, lv_color_hex(mainColors[idx]), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(qrLoadingArc_, lv_color_hex(mainCol), LV_PART_INDICATOR);
   }
   if (qrLoadingInnerArc_) {
-    lv_obj_set_style_arc_color(qrLoadingInnerArc_, lv_color_hex(subColors[idx]), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(qrLoadingInnerArc_, lv_color_hex(subCol), LV_PART_INDICATOR);
   }
   if (qrScannerBox_) {
-    lv_obj_set_style_border_color(qrScannerBox_, lv_color_hex(mainColors[idx]), 0);
+    lv_obj_set_style_border_color(qrScannerBox_, lv_color_hex(mainCol), 0);
   }
   if (qrFinderBlocks_[3]) {
-    lv_obj_set_style_bg_color(qrFinderBlocks_[3], lv_color_hex(mainColors[idx]), 0);
+    lv_obj_set_style_bg_color(qrFinderBlocks_[3], lv_color_hex(mainCol), 0);
   }
   if (qrScanLaser_) {
-    lv_obj_set_style_bg_color(qrScanLaser_, lv_color_hex(subColors[idx]), 0);
-    lv_obj_set_style_shadow_color(qrScanLaser_, lv_color_hex(subColors[idx]), 0);
+    lv_obj_set_style_bg_color(qrScanLaser_, lv_color_hex(subCol), 0);
+    lv_obj_set_style_shadow_color(qrScanLaser_, lv_color_hex(subCol), 0);
   }
   for (uint8_t b = 0; b < 4; ++b) {
     if (qrLoadingBubbles_[b]) {
-      lv_obj_set_style_bg_color(qrLoadingBubbles_[b], lv_color_hex(mainColors[idx]), 0);
+      lv_obj_set_style_bg_color(qrLoadingBubbles_[b], lv_color_hex(mainCol), 0);
     }
   }
   if (qrTimeoutCard_) {
-    lv_obj_set_style_border_color(qrTimeoutCard_, lv_color_hex(mainColors[idx]), 0);
+    lv_obj_set_style_border_color(qrTimeoutCard_, lv_color_hex(mainCol), 0);
   }
   if (qrLapnetCard_) {
-    lv_obj_set_style_border_color(qrLapnetCard_, lv_color_hex(mainColors[idx]), 0);
+    lv_obj_set_style_border_color(qrLapnetCard_, lv_color_hex(mainCol), 0);
     lv_obj_clear_flag(qrLapnetCard_, LV_OBJ_FLAG_HIDDEN);
     triggerPopupBounce(qrLapnetCard_);
   }
   if (qrTimeoutArc_) {
-    lv_obj_set_style_arc_color(qrTimeoutArc_, lv_color_hex(mainColors[idx]), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(qrTimeoutArc_, lv_color_hex(mainCol), LV_PART_INDICATOR);
   }
 
   updateQrInfo(option);
@@ -4139,12 +5130,42 @@ void WasherView::setQrOption(uint8_t option) {
 
 void WasherView::updateQrInfo(uint8_t option) {
   if (option < 1 || option > 4) return;
-  uint32_t dispPrice = (deviceMode_ == MODE_VENDING || customAmount_ > 0) ? customAmount_ : prices_[option - 1];
-  if (deviceMode_ == MODE_WASHER) {
-    dispPrice = prices_[option - 1];
-  }
-  String priceText = numberFormat(dispPrice) + " LAK";
+  uint32_t dispPrice = prices_[option - 1];
+  uint32_t origTotal = 0;
+  uint32_t rawVendingAmt = (customAmount_ > 0) ? customAmount_ : vendingAmount_;
 
+  if (deviceMode_ == MODE_VENDING) {
+    dispPrice = promoState_.computeVendingPromoPrice(rawVendingAmt);
+    if (promoState_.active && dispPrice < rawVendingAmt) {
+      origTotal = rawVendingAmt;
+    }
+  } else if (deviceMode_ == MODE_DRYER) {
+    const uint32_t unitFallback = (option <= 2) ? 30000 : 5000;
+    const uint32_t effUnit = prices_[option - 1] > 0 ? prices_[option - 1] : unitFallback;
+    const uint8_t mult = (option >= 3 && activeMultiplier_ >= 1) ? activeMultiplier_ : 1;
+    dispPrice = (customAmount_ > 0) ? customAmount_ : (effUnit * mult);
+    uint32_t origUnit = 0;
+    if (hasSlotPromoDiscount(promoState_, option - 1, effUnit, &origUnit)) {
+      origTotal = origUnit * mult;
+    }
+  } else if (deviceMode_ == MODE_SINGLE_DRYER) {
+    const uint32_t unitFallback = (option == 1) ? 30000 : 5000;
+    const uint32_t effUnit = prices_[option - 1] > 0 ? prices_[option - 1] : unitFallback;
+    const uint8_t mult = (option == 2 && activeMultiplier_ >= 1) ? activeMultiplier_ : 1;
+    dispPrice = (customAmount_ > 0) ? customAmount_ : (effUnit * mult);
+    uint32_t origUnit = 0;
+    if (hasSlotPromoDiscount(promoState_, option - 1, effUnit, &origUnit)) {
+      origTotal = origUnit * mult;
+    }
+  } else {
+    dispPrice = prices_[option - 1];
+    uint32_t origUnit = 0;
+    if (hasSlotPromoDiscount(promoState_, option - 1, dispPrice, &origUnit)) {
+      origTotal = origUnit;
+    }
+  }
+
+  String priceText = numberFormat(dispPrice) + " LAK";
   char buf[256];
   if (deviceMode_ == MODE_DRYER) {
     const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
@@ -4159,14 +5180,63 @@ void WasherView::updateQrInfo(uint8_t option) {
     } else {
       snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
     }
+  } else if (deviceMode_ == MODE_SINGLE_DRYER) {
+    const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
+    String dName = (option == 1)
+                       ? ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ເລີ່ມອົບ)")
+                       : ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ຕໍ່ເວລາ)");
+    if (option == 2 && activeMultiplier_ > 1) {
+      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(activeMultiplier_), priceText.c_str());
+    } else {
+      snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
+    }
   } else if (deviceMode_ == MODE_VENDING) {
-    snprintf(buf, sizeof(buf), "ຊຳລະຄ່າສິນຄ້າ/ບໍລິການ | ລາຄາ: %s", priceText.c_str());
+    if (origTotal > dispPrice) {
+      String credText = numberFormat(origTotal);
+      snprintf(buf, sizeof(buf), "ຊຳລະ: %s (ເຄຣດິດ %s)", priceText.c_str(), credText.c_str());
+    } else {
+      snprintf(buf, sizeof(buf), "ຊຳລະຄ່າສິນຄ້າ/ບໍລິການ | ລາຄາ: %s", priceText.c_str());
+    }
   } else {
     const char* tempNames[4] = {"ນ້ຳເຢັນ COLD", "ນ້ຳອຸ່ນ WARM", "ນ້ຳຮ້ອນ HOT", "ພິເສດ EXTRA"};
     snprintf(buf, sizeof(buf), "ອຸນຫະພູມ: %s | ລາຄາ/Price: %s",
              tempNames[option - 1], priceText.c_str());
   }
   qrInfoLabel_.text(buf);
+
+  const bool hasDiscount = promoState_.active && origTotal > dispPrice;
+  if (qrPromoBadge_) {
+    if (hasDiscount) {
+      const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
+      lv_obj_set_style_bg_color(qrPromoBadge_, lv_color_hex(pal.bg), 0);
+      lv_obj_set_style_border_color(qrPromoBadge_, lv_color_hex(pal.border), 0);
+      if (qrPromoBadgeLabel_) {
+        char badgeBuf[24];
+        formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
+        String b(badgeBuf);
+        String badgeDisp = b.startsWith("PROMO") ? b : ("PROMO " + b);
+        if (badgeDisp.length() > 13) badgeDisp = b;
+        lv_label_set_text(qrPromoBadgeLabel_, badgeDisp.c_str());
+        lv_obj_set_style_text_color(qrPromoBadgeLabel_, lv_color_hex(pal.text), 0);
+      }
+      lv_obj_clear_flag(qrPromoBadge_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_obj_add_flag(qrPromoBadge_, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
+  if (qrPromoSavePill_) {
+    if (hasDiscount) {
+      const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
+      lv_obj_set_style_border_color(qrPromoSavePill_, lv_color_hex(pal.border), 0);
+      if (qrPromoSaveLabel_) {
+        String origStr = numberFormat(origTotal) + " LAK";
+        lv_label_set_text(qrPromoSaveLabel_, origStr.c_str());
+      }
+      lv_obj_clear_flag(qrPromoSavePill_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_obj_add_flag(qrPromoSavePill_, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
 }
 
 void WasherView::setQrCode(const String& payload) {
@@ -4418,6 +5488,12 @@ void WasherView::optionClicked(Object&, void* context) {
   else instance_->listener_->onOptionSelected(option);
 }
 
+void WasherView::homePromoBarClicked(lv_event_t*) {
+  if (!instance_ || !instance_->listener_) return;
+  instance_->listener_->beep(1);
+  instance_->listener_->onPricePageOpened();
+}
+
 void WasherView::priceCardClicked(lv_event_t* event) {
   if (!instance_ || !instance_->listener_) return;
   instance_->listener_->beep(1);
@@ -4566,8 +5642,12 @@ void WasherView::showKeyboard(lv_obj_t* textArea, bool numeric) {
 
 void WasherView::optionTabSelectEvent(lv_event_t* event) {
   if (!instance_) return;
-  if (instance_->listener_) instance_->listener_->beep(1);
   const uint8_t idx = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+  if (instance_->deviceMode_ == MODE_SINGLE_DRYER && idx >= 2) {
+    if (instance_->listener_) instance_->listener_->beep(2);
+    return;
+  }
+  if (instance_->listener_) instance_->listener_->beep(1);
   instance_->selectedOptionTab_ = (idx < 4) ? idx : 0;
   instance_->updateOptionTabDisplay();
 }
@@ -4633,6 +5713,16 @@ void WasherView::optionPulseAdjustEvent(lv_event_t* event) {
     return;
   }
 
+  if (instance_->deviceMode_ == MODE_SINGLE_DRYER) {
+    if (currentIdx >= 2) return;
+    int val = static_cast<int>(instance_->settings_->singleDryerPulseCount[currentIdx]) + diff;
+    if (val < 0) val = 0;
+    if (val > 50) val = 50;
+    instance_->settings_->singleDryerPulseCount[currentIdx] = static_cast<uint8_t>(val);
+    instance_->updateOptionTabDisplay();
+    return;
+  }
+
   uint8_t* targetArr = (instance_->deviceMode_ == MODE_DRYER) ? instance_->settings_->dryerPulseCount : instance_->settings_->pulseCount;
   int val = static_cast<int>(targetArr[currentIdx]) + diff;
   if (val < 0) val = 0;
@@ -4649,6 +5739,12 @@ void WasherView::optionTestRelayEvent(lv_event_t*) {
     return;
   }
   uint8_t currentIdx = instance_->selectedOptionTab_;
+  if (instance_->deviceMode_ == MODE_SINGLE_DRYER) {
+    if (currentIdx >= 2) currentIdx = 0;
+    // Always tests primary RelayPin (IO45)
+    instance_->listener_->onRelayTest(currentIdx + 1, instance_->settings_->singleDryerPulseCount[currentIdx]);
+    return;
+  }
   if (currentIdx >= 4) currentIdx = 0;
   const uint8_t* targetArr = (instance_->deviceMode_ == MODE_DRYER) ? instance_->settings_->dryerPulseCount : instance_->settings_->pulseCount;
   instance_->listener_->onRelayTest(currentIdx + 1, targetArr[currentIdx]);
@@ -4697,19 +5793,67 @@ void WasherView::updatePulseTimingDisplay() {
   }
 }
 
+void WasherView::refreshTimerTabUi() {
+  if (!settings_) return;
+  const bool isSingleDryer = (deviceMode_ == MODE_SINGLE_DRYER);
+  for (uint8_t i = 0; i < 4; ++i) {
+    if (timerRowOptLabels_[i]) {
+      if (isSingleDryer) {
+        static const char* kSdTimerLabels[4] = {"OPT 1 (Start)", "OPT 2 (Ext)", "OPTION 3 (--)", "OPTION 4 (--)"};
+        lv_label_set_text(timerRowOptLabels_[i], kSdTimerLabels[i]);
+      } else {
+        lv_label_set_text(timerRowOptLabels_[i], ("OPTION " + String(i + 1)).c_str());
+      }
+    }
+    if (timeDropdown_[i]) {
+      uint16_t dur = settings_->durationMinutes[i];
+      if (deviceMode_ == MODE_DRYER) {
+        dur = settings_->dryerDurationMinutes[i];
+      } else if (isSingleDryer) {
+        dur = (i < 2) ? settings_->singleDryerDurationMinutes[i] : 5;
+      }
+      if (dur < 1) dur = 1;
+      if (dur > 180) dur = 180;
+      lv_dropdown_set_selected(timeDropdown_[i], dur - 1);
+      if (isSingleDryer && i >= 2) {
+        lv_obj_add_state(timeDropdown_[i], LV_STATE_DISABLED);
+        lv_obj_set_style_opa(timeDropdown_[i], LV_OPA_40, 0);
+      } else {
+        lv_obj_clear_state(timeDropdown_[i], LV_STATE_DISABLED);
+        lv_obj_set_style_opa(timeDropdown_[i], LV_OPA_COVER, 0);
+      }
+    }
+  }
+}
+
 void WasherView::updateOptionTabDisplay() {
   const bool isVending = (deviceMode_ == MODE_VENDING);
+  const bool isSingleDryer = (deviceMode_ == MODE_SINGLE_DRYER);
+  if (isSingleDryer && selectedOptionTab_ >= 2) {
+    selectedOptionTab_ = 0;
+  }
   static const char* kOptTabNames[4] = {"OPT 1", "OPT 2", "OPT 3", "OPT 4"};
+  static const char* kSingleDryerTabNames[4] = {"OPT 1 Start", "OPT 2 Ext", "--", "--"};
   static const char* kVendTabNames[4] = {"LAK/Pulse", "Initial", "Step +/-", "Max LAK"};
   static const char* kOptAdjLabels[4] = {"-5", "-1", "+1", "+5"};
   static const char* kVendAdjLabels[4] = {"-5K", "-1K", "+1K", "+5K"};
 
   for (uint8_t i = 0; i < 4; ++i) {
+    const bool disabledTab = isSingleDryer && (i >= 2);
     if (optionTabBtns_[i]) {
-      lv_obj_set_style_bg_color(optionTabBtns_[i], lv_color_hex(i == selectedOptionTab_ ? 0x1686C3 : 0x263746), 0);
+      if (disabledTab) {
+        lv_obj_add_state(optionTabBtns_[i], LV_STATE_DISABLED);
+        lv_obj_set_style_bg_color(optionTabBtns_[i], lv_color_hex(0x18222C), 0);
+        lv_obj_set_style_opa(optionTabBtns_[i], LV_OPA_40, 0);
+      } else {
+        lv_obj_clear_state(optionTabBtns_[i], LV_STATE_DISABLED);
+        lv_obj_set_style_opa(optionTabBtns_[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(optionTabBtns_[i], lv_color_hex(i == selectedOptionTab_ ? 0x1686C3 : 0x263746), 0);
+      }
     }
     if (optionTabBtnLabels_[i]) {
-      lv_label_set_text(optionTabBtnLabels_[i], isVending ? kVendTabNames[i] : kOptTabNames[i]);
+      const char* lbl = isVending ? kVendTabNames[i] : (isSingleDryer ? kSingleDryerTabNames[i] : kOptTabNames[i]);
+      lv_label_set_text(optionTabBtnLabels_[i], lbl);
     }
     if (optionAdjBtnLabels_[i]) {
       lv_label_set_text(optionAdjBtnLabels_[i], isVending ? kVendAdjLabels[i] : kOptAdjLabels[i]);
@@ -4717,6 +5861,8 @@ void WasherView::updateOptionTabDisplay() {
   }
 
   uint8_t currentIdx = selectedOptionTab_ < 4 ? selectedOptionTab_ : 0;
+  if (isSingleDryer && currentIdx >= 2) currentIdx = 0;
+
   if (optionCardTitleLabel_) {
     if (isVending) {
       static const char* kVendTitles[4] = {
@@ -4734,6 +5880,12 @@ void WasherView::updateOptionTabDisplay() {
         "OPT 4 (ຕໍ່ເວລາຕູ້ລຸ່ມ #2 IO46) - Pulse:"
       };
       lv_label_set_text(optionCardTitleLabel_, shapeLaoText(kDryerTitles[currentIdx]).c_str());
+    } else if (isSingleDryer) {
+      static const char* kSingleDryerTitles[2] = {
+        "OPT 1 (ເລີ່ມອົບ ເຄື່ອງອົບດ່ຽວ IO45) - Pulse:",
+        "OPT 2 (ຕໍ່ເວລາ ເຄື່ອງອົບດ່ຽວ IO45) - Pulse:"
+      };
+      lv_label_set_text(optionCardTitleLabel_, shapeLaoText(kSingleDryerTitles[currentIdx]).c_str());
     } else {
       static const char* kWasherTitles[4] = {
         "OPT 1 (ນ້ຳເຢັນ Cold) - ຈຳນວນ Pulse:",
@@ -4754,6 +5906,9 @@ void WasherView::updateOptionTabDisplay() {
       String valStr = numberFormat(val);
       lv_obj_set_style_text_font(optionPulseLabel_, val >= 100000 ? &lv_font_montserrat_14 : &lv_font_montserrat_20, 0);
       lv_label_set_text(optionPulseLabel_, valStr.c_str());
+    } else if (isSingleDryer) {
+      lv_obj_set_style_text_font(optionPulseLabel_, &lv_font_montserrat_20, 0);
+      lv_label_set_text_fmt(optionPulseLabel_, "%u", settings_->singleDryerPulseCount[currentIdx]);
     } else {
       const uint8_t* targetArr = (deviceMode_ == MODE_DRYER) ? settings_->dryerPulseCount : settings_->pulseCount;
       lv_obj_set_style_text_font(optionPulseLabel_, &lv_font_montserrat_20, 0);
@@ -4811,6 +5966,45 @@ void WasherView::dryerActionEvent(lv_event_t* event) {
     instance_->activeMultiplier_ = mult;
     instance_->customAmount_ = totalAmount;
     instance_->listener_->onOptionSelectedWithAmount(opt, totalAmount, mult);
+  }
+}
+
+void WasherView::singleDryerMultEvent(lv_event_t* event) {
+  if (!instance_) return;
+  if (instance_->listener_) instance_->listener_->beep(1);
+  const int dir = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+  if (dir < 0 && instance_->dryerMult_[0] > 1) {
+    --instance_->dryerMult_[0];
+    instance_->refreshSingleDryerUi(false);
+  } else if (dir > 0 && instance_->dryerMult_[0] < 10) {
+    ++instance_->dryerMult_[0];
+    instance_->refreshSingleDryerUi(false);
+  }
+}
+
+void WasherView::singleDryerActionEvent(lv_event_t*) {
+  if (!instance_ || !instance_->listener_) return;
+  const uint32_t rem = instance_->dryerRemSec_[0];
+  // 4-Minute Cool-Down Lock (0 < rem <= 240s)
+  if (rem > 0 && rem <= 240) {
+    instance_->listener_->beep(2);
+    return;
+  }
+  instance_->listener_->beep(1);
+  if (rem == 0) {
+    // Slot 1 = Start New Single Dryer Cycle
+    const uint32_t startPrice = instance_->prices_[0] > 0 ? instance_->prices_[0] : 30000;
+    instance_->activeMultiplier_ = 1;
+    instance_->customAmount_ = startPrice;
+    instance_->listener_->onOptionSelectedWithAmount(1, startPrice, 1);
+  } else {
+    // Slot 2 = Extend Running Single Dryer Cycle (x1..x10)
+    const uint8_t mult = instance_->dryerMult_[0] < 1 ? 1 : (instance_->dryerMult_[0] > 10 ? 10 : instance_->dryerMult_[0]);
+    const uint32_t baseExtPrice = instance_->prices_[1] > 0 ? instance_->prices_[1] : 5000;
+    const uint32_t totalAmount = baseExtPrice * mult;
+    instance_->activeMultiplier_ = mult;
+    instance_->customAmount_ = totalAmount;
+    instance_->listener_->onOptionSelectedWithAmount(2, totalAmount, mult);
   }
 }
 
@@ -4879,7 +6073,7 @@ void WasherView::vendingConfirmEvent(lv_event_t*) {
 void WasherView::modeBtnEvent(lv_event_t* event) {
   if (!instance_ || !instance_->listener_) return;
   const uint8_t newMode = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
-  if (newMode > MODE_VENDING) return;
+  if (newMode > MODE_SINGLE_DRYER) return;
   if (!instance_->mqttConnected_) {
     // Online-Only Mode Switch Lock: block mode change when offline
     instance_->listener_->beep(2);
@@ -4892,15 +6086,6 @@ void WasherView::modeBtnEvent(lv_event_t* event) {
   instance_->listener_->beep(1);
   if (instance_->listener_->onModeChangeRequested(newMode)) {
     instance_->setDeviceMode(newMode);
-    if (instance_->settings_) {
-      for (uint8_t i = 0; i < 4; ++i) {
-        if (instance_->timeDropdown_[i]) {
-          uint16_t dur = (newMode == MODE_DRYER) ? instance_->settings_->dryerDurationMinutes[i] : instance_->settings_->durationMinutes[i];
-          if (dur < 1) dur = 1;
-          lv_dropdown_set_selected(instance_->timeDropdown_[i], dur - 1);
-        }
-      }
-    }
   }
 }
 
@@ -5266,11 +6451,22 @@ void WasherView::saveSettings() {
   for (uint8_t i = 0; i < 4; ++i) {
     if (timeDropdown_[i]) {
       uint16_t selDur = lv_dropdown_get_selected(timeDropdown_[i]) + 1;
-      if (deviceMode_ == MODE_DRYER) settings_->dryerDurationMinutes[i] = selDur;
-      else settings_->durationMinutes[i] = selDur;
+      if (deviceMode_ == MODE_DRYER) {
+        settings_->dryerDurationMinutes[i] = selDur;
+      } else if (deviceMode_ == MODE_SINGLE_DRYER) {
+        if (i < 2) settings_->singleDryerDurationMinutes[i] = selDur;
+      } else {
+        settings_->durationMinutes[i] = selDur;
+      }
     }
   }
   settings_->save();
+  if (deviceMode_ == MODE_DRYER) {
+    refreshDryerCabinetUi(0, true);
+    refreshDryerCabinetUi(1, true);
+  } else if (deviceMode_ == MODE_SINGLE_DRYER) {
+    refreshSingleDryerUi(true);
+  }
   washerui::App.brightness(settings_->brightness);
   washerui::App.volume(settings_->volume);
   if (keyboard_) lv_obj_add_flag(keyboard_, LV_OBJ_FLAG_HIDDEN);

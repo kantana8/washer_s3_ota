@@ -5,9 +5,42 @@
 #include "AppConfig.h"
 
 enum DeviceMode : uint8_t {
-  MODE_WASHER  = 0,  // ຕູ້ຊັກ 3 ອຸນຫະພູມ (Cold / Warm / Hot)
-  MODE_DRYER   = 1,  // ຕູ້ອົບຄູ່ OASIS Stacked (Upper #1 IO45 / Lower #2 IO46)
-  MODE_VENDING = 2,  // ຕູ້ຂາຍສິນຄ້າ ຫຼື ອື່ນໆ (+ / - Custom Amount)
+  MODE_WASHER       = 0,  // ຕູ້ຊັກ 3 ອຸນຫະພູມ (Cold / Warm / Hot)
+  MODE_DRYER        = 1,  // ຕູ້ອົບຄູ່ OASIS Stacked (Upper #1 IO45 / Lower #2 IO46)
+  MODE_VENDING      = 2,  // ຕູ້ຂາຍສິນຄ້າ ຫຼື ອື່ນໆ (+ / - Custom Amount)
+  MODE_SINGLE_DRYER = 3,  // ຕູ້ອົບດ່ຽວ (Single Cabinet #1 IO45: Start / Extend)
+};
+
+enum PromoDiscountType : uint8_t {
+  PROMO_NONE    = 0,
+  PROMO_FIXED   = 1,
+  PROMO_PERCENT = 2,
+};
+
+enum PromoThemeId : uint8_t {
+  PROMO_THEME_AMBER   = 0,
+  PROMO_THEME_RED     = 1,
+  PROMO_THEME_EMERALD = 2,
+  PROMO_THEME_PURPLE  = 3,
+};
+
+// RAM-resident promotion state (never persisted to NVS Flash)
+struct PromoState {
+  bool active = false;
+  bool showBanner = false;
+  uint32_t promoId = 0;
+  uint32_t endTs = 0;
+  uint8_t themeId = PROMO_THEME_AMBER;
+  uint8_t dtype = PROMO_NONE;
+  double dval = 0.0;
+  int32_t minPrice = 1000;
+  char badge[20] = {0};
+  char text[256] = {0};
+  uint32_t basePrice[4] = {0, 0, 0, 0};
+  uint32_t promoPrice[4] = {0, 0, 0, 0};
+
+  void clear();
+  uint32_t computeVendingPromoPrice(uint32_t baseAmt) const;
 };
 
 struct AppSettings {
@@ -21,6 +54,8 @@ struct AppSettings {
   uint16_t durationMinutes[4] = {25, 25, 25, 5};
   uint8_t dryerPulseCount[4] = {6, 6, 1, 1};
   uint16_t dryerDurationMinutes[4] = {28, 28, 5, 5};
+  uint8_t singleDryerPulseCount[2] = {6, 1};
+  uint16_t singleDryerDurationMinutes[2] = {28, 5};
   String dryerNo[2] = {"1", "2"};
   uint32_t vendingStep = 5000;
   uint32_t vendingMin = 5000;
