@@ -60,15 +60,26 @@ QueueHandle_t relayQueue = nullptr;
 volatile uint32_t s_relayCompletedCount = 0;
 uint8_t s_lastWorkingStage[2] = {0, 0};
 volatile uint8_t s_lastWifiDiscReason = 0;
+volatile bool s_wifiAssociated = false;
+volatile uint8_t s_wifiStageDiscCount = 0;
 char s_lastWifiDiscSsid[33] = {0};
 
 void onArduinoWifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
-  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+  if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
+    s_wifiAssociated = true;
+    Serial.println("[WiFiEvent] Associated with AP; awaiting DHCP IP");
+  } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+    s_wifiAssociated = true;
+    s_wifiStageDiscCount = 0;
+  } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    s_wifiAssociated = false;
+    if (s_wifiStageDiscCount < 250) ++s_wifiStageDiscCount;
     s_lastWifiDiscReason = info.wifi_sta_disconnected.reason;
     const uint8_t len = info.wifi_sta_disconnected.ssid_len < 32 ? info.wifi_sta_disconnected.ssid_len : 32;
     memcpy(s_lastWifiDiscSsid, info.wifi_sta_disconnected.ssid, len);
     s_lastWifiDiscSsid[len] = '\0';
-    Serial.printf("[WiFiEvent] Disconnected from '%s', reason=%u\n", s_lastWifiDiscSsid, s_lastWifiDiscReason);
+    Serial.printf("[WiFiEvent] Disconnected from '%s', reason=%u (discCnt=%u)\n",
+                  s_lastWifiDiscSsid, s_lastWifiDiscReason, s_wifiStageDiscCount);
   }
 }
 
@@ -107,37 +118,55 @@ void applyRouterCompatWifiConfig() {
   esp_wifi_set_country(&country);
   WiFi.persistent(false);
   WiFi.setSleep(false);
-  esp_wifi_set_ps(WIFI_PS_NONE);
   WiFi.setMinSecurity(WIFI_AUTH_OPEN);
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
-  esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT40);
+  esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+  esp_wifi_set_max_tx_power(76);
+  esp_wifi_set_ps(WIFI_PS_NONE);
 }
 
 void startWifiCompatStage(uint8_t stageStep, const String& rawSsid, const String& rawPassword) {
-  applyRouterCompatWifiConfig();
+  if (WiFi.getMode() != WIFI_STA) {
+    WiFi.mode(WIFI_STA);
+  }
+  WiFi.persistent(false);
   WiFi.setAutoReconnect(false);
+  // Non-blocking RAM-only disconnect (NEVER call WiFi.disconnect(false, true) which erases NVS Flash!)
   esp_wifi_disconnect();
-  delay(20);
+
+  s_wifiAssociated = false;
+  s_wifiStageDiscCount = 0;
+  s_lastWifiDiscReason = 0;
+
+  wifi_country_t country = {
+    .cc = "LA",
+    .schan = 1,
+    .nchan = 13,
+    .max_tx_power = 78,
+    .policy = WIFI_COUNTRY_POLICY_MANUAL
+  };
+  esp_wifi_set_country(&country);
 
   const uint8_t modeIdx = stageStep % 4;
-  // Mode 0: 11b/g/n HT40, PMF off, tx=78 (19.5dBm) - Standard WPA/WPA2-Personal & WPA2 compat
-  // Mode 1: 11b/g ONLY HT20, PMF off, tx=68 (17dBm) - Fixes WPA/WPA2-Personal (TKIP) + 802.11n HT/AMPDU rejection
-  // Mode 2: 11b/g/n HT20, PMF capable, tx=72 (18dBm), trimmed pass - Fixes WPA2/WPA3 mixed & PMF routers
-  // Mode 3: 11b/g ONLY HT20, PMF off, tx=52 (13dBm), untrimmed SSID - Fixes close-range RF overload & trailing-space SSIDs
-  if (modeIdx == 1 || modeIdx == 3) {
+  // 4-stage router compatibility engine (ESP32-S3):
+  // Mode 0: 11b/g/n HT20, PMF capable=0, tx=76 (19 dBm), trimmed SSID/pass - Optimal for 99% of Lao routers
+  // Mode 1: 11b/g/n HT20, PMF capable=1 (required=0), tx=76 (19 dBm), trimmed SSID - WPA2/WPA3 routers requiring PMF capable
+  // Mode 2: 11b/g ONLY HT20, PMF=0, tx=68 (17 dBm), trimmed SSID/pass - Legacy WPA/TKIP or 802.11n-incompatible routers
+  // Mode 3: 11b/g/n HT40, PMF=0, tx=52 (13 dBm), untrimmed SSID - Close-range RF overload / untrimmed SSID / HT40 fallback
+  if (modeIdx == 2) {
     esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G);
     esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
-  } else if (modeIdx == 2) {
-    esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
-    esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
-  } else {
+  } else if (modeIdx == 3) {
     esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
     esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT40);
+  } else {
+    esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+    esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
   }
 
-  const int8_t txPwr = (modeIdx == 3) ? 52 : ((modeIdx == 1) ? 68 : ((modeIdx == 2) ? 72 : 78));
+  const int8_t txPwr = (modeIdx == 3) ? 52 : ((modeIdx == 2) ? 68 : 76);
   esp_wifi_set_max_tx_power(txPwr);
 
   String ssid = rawSsid;
@@ -145,7 +174,7 @@ void startWifiCompatStage(uint8_t stageStep, const String& rawSsid, const String
     ssid.trim();
   }
   String pass = rawPassword;
-  if (modeIdx == 2 || modeIdx == 3) {
+  if (modeIdx == 0 || modeIdx == 2) {
     pass.trim();
   }
 
@@ -167,19 +196,27 @@ void startWifiCompatStage(uint8_t stageStep, const String& rawSsid, const String
     conf.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     conf.sta.threshold.rssi = -127;
     conf.sta.threshold.authmode = WIFI_AUTH_OPEN;
-    conf.sta.pmf_cfg.capable = (modeIdx == 2);
+    conf.sta.pmf_cfg.capable = (modeIdx == 1);
     conf.sta.pmf_cfg.required = false;
     conf.sta.rm_enabled = 0;
     conf.sta.btm_enabled = 0;
     conf.sta.mbo_enabled = 0;
     conf.sta.failure_retry_cnt = 5;
-    esp_wifi_set_config(WIFI_IF_STA, &conf);
+    if (esp_wifi_set_config(WIFI_IF_STA, &conf) != ESP_OK) {
+      esp_wifi_disconnect();
+      esp_wifi_set_config(WIFI_IF_STA, &conf);
+    }
   }
 
-  Serial.printf("[WiFi] Stage mode=%u (11%s, PMF=%d, tx=%d) -> SSID='%s' (len=%u)\n",
-                modeIdx, (modeIdx == 1 || modeIdx == 3) ? "bg" : "bgn",
-                modeIdx == 2 ? 1 : 0, txPwr, ssid.c_str(), ssid.length());
+  Serial.printf("[WiFi] Stage mode=%u (11%s %s, PMF=%d, tx=%d) -> SSID='%s' (len=%u)\n",
+                modeIdx,
+                (modeIdx == 2) ? "bg" : "bgn",
+                (modeIdx == 3) ? "HT40" : "HT20",
+                (modeIdx == 1) ? 1 : 0,
+                txPwr, ssid.c_str(), ssid.length());
   esp_wifi_connect();
+  WiFi.setSleep(false);
+  esp_wifi_set_ps(WIFI_PS_NONE);
 }
 
 void parsePromoJsonObject(JsonObject obj, PromoState& out, bool slotInPromo[4]) {
@@ -194,13 +231,14 @@ void parsePromoJsonObject(JsonObject obj, PromoState& out, bool slotInPromo[4]) 
   out.showBanner = obj["show_banner"] | true;
   out.endTs = obj["end_ts"] | 0U;
 
-  String themeStr = String(obj["theme"] | "amber");
+  String themeStr = String(obj["theme"] | "royal");
   themeStr.trim();
   themeStr.toLowerCase();
   if (themeStr == "red") out.themeId = PROMO_THEME_RED;
   else if (themeStr == "emerald" || themeStr == "green") out.themeId = PROMO_THEME_EMERALD;
   else if (themeStr == "purple" || themeStr == "violet") out.themeId = PROMO_THEME_PURPLE;
-  else out.themeId = PROMO_THEME_AMBER;
+  else if (themeStr == "royal" || themeStr == "amber") out.themeId = PROMO_THEME_ROYAL;
+  else out.themeId = PROMO_THEME_ROYAL;
 
   String dtypeStr = String(obj["dtype"] | "");
   dtypeStr.trim();
@@ -268,11 +306,11 @@ void WasherController::begin() {
   }
   configTime(7 * 3600, 0, "pool.ntp.org", "time.google.com");
 
-  wifiClient_.setTimeout(2);
+  wifiClient_.setTimeout(1);
   mqtt_.setServer(settings_.mqttHost.c_str(), settings_.mqttPort);
   mqtt_.setBufferSize(2048);
   mqtt_.setKeepAlive(30);
-  mqtt_.setSocketTimeout(2);
+  mqtt_.setSocketTimeout(1);
   mqtt_.setCallback(mqttThunk);
   view_.setDeviceMode(settings_.deviceMode);
   loadRuntime();
@@ -318,9 +356,14 @@ void WasherController::update() {
   const uint32_t now = millis();
   const bool wifiConnected = WiFi.status() == WL_CONNECTED;
   if (wifiConnected) {
-    mqtt_.loop();
-    if (!mqtt_.connected() && now >= nextMqttAttemptAt_) reconnectMqtt();
-    mqtt_.loop();
+    const bool mqttDue = (nextMqttAttemptAt_ == 0) || (static_cast<int32_t>(now - nextMqttAttemptAt_) >= 0);
+    if (!mqtt_.connected() && mqttDue &&
+        !view_.isKeyboardVisible() && view_.page() != Page::WifiScan && !isScanningWifi_) {
+      reconnectMqtt();
+    }
+    if (mqtt_.connected()) {
+      mqtt_.loop();
+    }
   }
   const bool mqttConnected = mqtt_.connected();
   static bool lastSyncWifi = false;
@@ -680,6 +723,7 @@ void WasherController::onSettingsSaved() {
   isScanningWifi_ = false;
   mqtt_.disconnect();
   mqtt_.setServer(settings_.mqttHost.c_str(), settings_.mqttPort);
+  mqttRetryBackoffMs_ = 0;
   nextMqttAttemptAt_ = 0;
 
   if (!settings_.wifiEnabled1 && !settings_.wifiEnabled2) {
@@ -698,6 +742,7 @@ void WasherController::onSettingsSaved() {
       targetProfile = 0;
     }
     wifiFailedAttempts_ = 0;
+    s_lastWorkingStage[targetProfile] = 0;
     connectWifiProfile(targetProfile);
   }
 }
@@ -712,17 +757,20 @@ void WasherController::onRelayTest(uint8_t option, uint8_t pulseCount) {
 }
 
 void WasherController::onWifiConnectRequested(uint8_t profile, const String&, const String&) {
+  const uint8_t targetProfile = profile > 1 ? 0 : profile;
   isScanningWifi_ = false;
   mqtt_.disconnect();
   wifiFailedAttempts_ = 0;
-  connectWifiProfile(profile > 1 ? 0 : profile);
+  s_lastWorkingStage[targetProfile] = 0;
+  mqttRetryBackoffMs_ = 0;
   nextMqttAttemptAt_ = 0;
+  connectWifiProfile(targetProfile);
 }
 
 void WasherController::onWifiScanStarted() {
   isScanningWifi_ = true;
   mqtt_.disconnect();
-  WiFi.disconnect(false, false);
+  esp_wifi_disconnect();
 }
 
 void WasherController::onWifiScanEnded() {
@@ -886,6 +934,7 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
           delay(150);
           ESP.restart();
         } else if (cmd == "connect_test") {
+          mqttRetryBackoffMs_ = 0;
           const int32_t rssi = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : -100;
           publish("tid/status", settings_.terminalId + "/connected/" + String(rssi) + "/" + kFirmwareVersion + "/" + settings_.modeString());
           if (activeOption_) publishCountdown();
@@ -1083,6 +1132,7 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
       ESP.restart();
     }
     else if (message == "connect_test") {
+      mqttRetryBackoffMs_ = 0;
       const int32_t rssi = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : -100;
       publish("tid/status", settings_.terminalId + "/connected/" + String(rssi) + "/" + kFirmwareVersion + "/" + settings_.modeString());
       if (activeOption_) {
@@ -1137,7 +1187,16 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
 }
 
 void WasherController::reconnectMqtt() {
-  nextMqttAttemptAt_ = millis() + 5000;
+  // Progressive MQTT retry backoff: 3s -> 6s -> 10s (capped at 10s)
+  if (mqttRetryBackoffMs_ == 0) {
+    mqttRetryBackoffMs_ = 3000U;
+  } else if (mqttRetryBackoffMs_ < 6000U) {
+    mqttRetryBackoffMs_ = 6000U;
+  } else {
+    mqttRetryBackoffMs_ = 10000U;
+  }
+  nextMqttAttemptAt_ = millis() + mqttRetryBackoffMs_;
+
   const String clientId = "WASHER_" + settings_.terminalId + "_" + String(static_cast<uint32_t>(ESP.getEfuseMac()), HEX);
   mqtt_.setServer(settings_.mqttHost.c_str(), settings_.mqttPort);
   Serial.printf("[MQTT] connecting to %s:%u (user=%s)\n", settings_.mqttHost.c_str(), settings_.mqttPort, settings_.mqttUser.c_str());
@@ -1146,6 +1205,7 @@ void WasherController::reconnectMqtt() {
       ? mqtt_.connect(clientId.c_str(), nullptr, nullptr, "tid/status", 0, false, willMsg.c_str())
       : mqtt_.connect(clientId.c_str(), settings_.mqttUser.c_str(), settings_.mqttPassword.c_str(), "tid/status", 0, false, willMsg.c_str());
   if (!connected) return;
+  mqttRetryBackoffMs_ = 0;
   subscribeTopics();
   const int32_t rssi = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : -100;
   publish("tid/status", settings_.terminalId + "/check/" + String(rssi) + "/" + kFirmwareVersion + "/" + settings_.modeString());
@@ -1629,13 +1689,15 @@ void WasherController::connectWifiProfile(uint8_t profile) {
   if (profile == 0 && !settings_.wifiEnabled1 && settings_.wifiEnabled2) profile = 1;
   else if (profile == 1 && !settings_.wifiEnabled2 && settings_.wifiEnabled1) profile = 0;
 
+  const uint32_t now = millis();
   wifiProfile_ = profile > 1 ? 0 : profile;
   wifiStage_ = 0;
   wifiWasConnected_ = false;
-  wifiAttemptStartedAt_ = millis();
-  wifiStageStartedAt_ = millis();
-  profileActiveSince_ = millis();
-  mqttDisconnectedAt_ = millis();
+  wifiAttemptStartedAt_ = now;
+  wifiStageStartedAt_ = now;
+  lastWifiServiceAt_ = now;
+  profileActiveSince_ = now;
+  mqttDisconnectedAt_ = now;
 
   const String& rawSsid = wifiProfile_ ? settings_.wifiSsid2 : settings_.wifiSsid;
   const String& rawPass = wifiProfile_ ? settings_.wifiPassword2 : settings_.wifiPassword;
@@ -1649,7 +1711,17 @@ void WasherController::connectWifiProfile(uint8_t profile) {
 }
 
 void WasherController::serviceWifi() {
-  if (isScanningWifi_) return;
+  const uint32_t now = millis();
+  const uint32_t dt = (lastWifiServiceAt_ != 0 && now >= lastWifiServiceAt_) ? (now - lastWifiServiceAt_) : 0U;
+  lastWifiServiceAt_ = now;
+
+  if (isScanningWifi_) {
+    if (view_.page() != Page::WifiScan && view_.page() != Page::Settings) {
+      isScanningWifi_ = false;
+      connectWifiProfile(wifiProfile_);
+    }
+    return;
+  }
   if (!settings_.wifiEnabled1 && !settings_.wifiEnabled2) return;
 
   if ((wifiProfile_ == 0 && !settings_.wifiEnabled1) ||
@@ -1658,7 +1730,6 @@ void WasherController::serviceWifi() {
     return;
   }
 
-  const uint32_t now = millis();
   if (WiFi.status() == WL_CONNECTED) {
     if (!wifiWasConnected_) {
       wifiWasConnected_ = true;
@@ -1680,10 +1751,13 @@ void WasherController::serviceWifi() {
       view_.setWifiStatus(String("ເຊື່ອມຕໍ່: WiFi ") + String(wifiProfile_ + 1) + " (" + connectedSsid + ")\nIP: " + WiFi.localIP().toString());
       Serial.printf("[WiFi] connected with profile %u (mode=%u): %s\n",
                     wifiProfile_ + 1, s_lastWorkingStage[wifiProfile_], connectedSsid.c_str());
+      mqttRetryBackoffMs_ = 0;
+      nextMqttAttemptAt_ = now + 200;
     }
 
     // Internet Loss Failover: If WiFi is connected but MQTT fails to connect for >60 seconds while idle, switch profile
-    if (!mqtt_.connected() && mqttDisconnectedAt_ && (now - mqttDisconnectedAt_ >= 60000UL) && !isAnyMachineActive()) {
+    if (!mqtt_.connected() && mqttDisconnectedAt_ && (now - mqttDisconnectedAt_ >= 60000UL) &&
+        !isAnyMachineActive() && !view_.isKeyboardVisible()) {
       uint8_t nextProfile = wifiProfile_ ? 0 : 1;
       bool nextEnabled = nextProfile ? settings_.wifiEnabled2 : settings_.wifiEnabled1;
       const String& nextSsid = nextProfile ? settings_.wifiSsid2 : settings_.wifiSsid;
@@ -1694,6 +1768,13 @@ void WasherController::serviceWifi() {
         return;
       }
     }
+    return;
+  }
+
+  // Pause stage rotation & reconnect storms while the user is typing on the on-screen keyboard
+  if (view_.isKeyboardVisible()) {
+    wifiStageStartedAt_ += dt;
+    wifiAttemptStartedAt_ += dt;
     return;
   }
 
@@ -1717,8 +1798,21 @@ void WasherController::serviceWifi() {
     return;
   }
 
-  // Advance through the 4 router compatibility stages every 5.5s (total 22s per profile)
-  if (wifiStage_ < 3 && (now - wifiStageStartedAt_ >= 5500U)) {
+  // Per-stage timeout: 8s normally, extended to 14s once associated so DHCP never gets killed mid-handshake.
+  // Fast-fail early at 3.5s ONLY when router explicitly rejected auth/PMF/mode (discCnt >= 2 && reason != 201 NO_AP_FOUND).
+  const uint32_t stageElapsed = now - wifiStageStartedAt_;
+  const uint32_t stageTimeoutMs = s_wifiAssociated ? 14000U : 8000U;
+  const bool fastFailReject = (!s_wifiAssociated &&
+                               s_wifiStageDiscCount >= 2 &&
+                               s_lastWifiDiscReason != 201 &&
+                               stageElapsed >= 3500U);
+
+  if (stageElapsed < stageTimeoutMs && !fastFailReject) {
+    return;
+  }
+
+  // Advance through the 4 router compatibility stages (0 -> 1 -> 2 -> 3)
+  if (wifiStage_ < 3) {
     ++wifiStage_;
     wifiStageStartedAt_ = now;
     const String& rawSsid = wifiProfile_ ? settings_.wifiSsid2 : settings_.wifiSsid;
@@ -1727,13 +1821,12 @@ void WasherController::serviceWifi() {
     dispSsid.trim();
     String reasonStr = s_lastWifiDiscReason ? (String(" (Code ") + String(s_lastWifiDiscReason) + ")") : String("");
     view_.setWifiStatus(String("ກຳລັງເຊື່ອມຕໍ່ WiFi ") + String(wifiProfile_ + 1) +
-                        " (" + dispSsid + ") [" + String(wifiStage_ + 1) + "/4]" + reasonStr + "...");
+                        " (" + (dispSsid.isEmpty() ? String("Auto") : dispSsid) + ") [" + String(wifiStage_ + 1) + "/4]" + reasonStr + "...");
     startWifiCompatStage(s_lastWorkingStage[wifiProfile_] + wifiStage_, rawSsid, rawPass);
     return;
   }
 
-  if (now - wifiAttemptStartedAt_ < 22000U) return;
-
+  // Stage 3 (final stage) completed its full timeout/fast-fail -> profile round finished
   ++wifiFailedAttempts_;
   if (wifiFailedAttempts_ >= 10) {
     Serial.println("[WiFi] ten profile rounds failed; restarting");

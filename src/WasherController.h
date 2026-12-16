@@ -89,10 +89,12 @@ class WasherController : public WasherViewListener {
   bool returnToSelectAfterSuccess_ = false;
   uint32_t nextCountdownAt_ = 0;
   uint32_t nextMqttAttemptAt_ = 0;
+  uint32_t mqttRetryBackoffMs_ = 0;
   uint32_t nextUiSyncAt_ = 0;
 
   uint32_t wifiAttemptStartedAt_ = 0;
   uint32_t wifiStageStartedAt_ = 0;
+  uint32_t lastWifiServiceAt_ = 0;
   uint32_t profileActiveSince_ = 0;
   uint32_t mqttDisconnectedAt_ = 0;
   uint8_t wifiProfile_ = 0;

@@ -324,13 +324,13 @@ struct PromoThemePalette {
 };
 
 const PromoThemePalette& getPromoThemePalette(uint8_t themeId) {
-  static const PromoThemePalette kThemes[4] = {
-    {0xB45309, 0xFDE047, 0xFACC15, 0x0B111E, 0xFFFFFF}, // 0: amber
+  static const PromoThemePalette kPromoThemes[4] = {
+    {0x1D4ED8, 0x93C5FD, 0xFACC15, 0x0F172A, 0xFFFFFF}, // 0: royal (Style A: Royal Blue & Neon Gold + legacy amber)
     {0xB91C1C, 0xFCA5A5, 0xFEF08A, 0x7F1D1D, 0xFFFFFF}, // 1: red
     {0x047857, 0x6EE7B7, 0xFDE047, 0x064E3B, 0xFFFFFF}, // 2: emerald
     {0x6D28D9, 0xC4B5FD, 0xFDE047, 0x2E1065, 0xFFFFFF}, // 3: purple
   };
-  return kThemes[(themeId < 4) ? themeId : 0];
+  return kPromoThemes[(themeId < 4) ? themeId : 0];
 }
 
 // Keep badge 100% ASCII for lv_font_montserrat_14 (strips non-ASCII; optionally trims " LAK" for narrow pills)
@@ -581,21 +581,19 @@ void WasherView::buildPages() {
   lv_obj_set_style_text_color(homeClockLabel_, lv_color_hex(0xFFFFFF), 0);
   lv_obj_center(homeClockLabel_);
 
-  // Bottom Promo Banner on Page::Home (464x32 at x=8, y=284 -> ST77922 4px-aligned, opaque, clickable)
+  // Bottom Promo Banner on Page::Home (kept ALWAYS hidden per user design so Page::Home stays 100% clean)
   homePromoBar_ = lv_obj_create(home_.native());
   lv_obj_set_size(homePromoBar_, 464, 32);
   lv_obj_set_pos(homePromoBar_, 8, 284);
   lv_obj_set_style_radius(homePromoBar_, 10, 0);
-  lv_obj_set_style_bg_color(homePromoBar_, lv_color_hex(0xB45309), 0);
+  lv_obj_set_style_bg_color(homePromoBar_, lv_color_hex(0x1D4ED8), 0);
   lv_obj_set_style_bg_opa(homePromoBar_, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(homePromoBar_, 2, 0);
-  lv_obj_set_style_border_color(homePromoBar_, lv_color_hex(0xFDE047), 0);
+  lv_obj_set_style_border_color(homePromoBar_, lv_color_hex(0x93C5FD), 0);
   lv_obj_set_style_shadow_width(homePromoBar_, 0, 0);
   lv_obj_set_style_pad_all(homePromoBar_, 0, 0);
   lv_obj_set_style_clip_corner(homePromoBar_, true, 0);
-  lv_obj_clear_flag(homePromoBar_, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_flag(homePromoBar_, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_event_cb(homePromoBar_, homePromoBarClicked, LV_EVENT_CLICKED, nullptr);
+  lv_obj_clear_flag(homePromoBar_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
   homePromoBadge_ = lv_obj_create(homePromoBar_);
   lv_obj_set_size(homePromoBadge_, 92, 22);
@@ -610,7 +608,7 @@ void WasherView::buildPages() {
   homePromoBadgeLabel_ = lv_label_create(homePromoBadge_);
   lv_label_set_text(homePromoBadgeLabel_, "PROMO");
   lv_obj_set_style_text_font(homePromoBadgeLabel_, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(homePromoBadgeLabel_, lv_color_hex(0x0B111E), 0);
+  lv_obj_set_style_text_color(homePromoBadgeLabel_, lv_color_hex(0x0F172A), 0);
   lv_obj_center(homePromoBadgeLabel_);
 
   homePromoText_ = lv_label_create(homePromoBar_);
@@ -881,10 +879,10 @@ void WasherView::buildPages() {
   lv_obj_set_size(selectPromoPill_, 314, 28);
   lv_obj_set_pos(selectPromoPill_, 108, 28);
   lv_obj_set_style_radius(selectPromoPill_, 8, 0);
-  lv_obj_set_style_bg_color(selectPromoPill_, lv_color_hex(0xB45309), 0);
+  lv_obj_set_style_bg_color(selectPromoPill_, lv_color_hex(0x1D4ED8), 0);
   lv_obj_set_style_bg_opa(selectPromoPill_, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(selectPromoPill_, 1, 0);
-  lv_obj_set_style_border_color(selectPromoPill_, lv_color_hex(0xFDE047), 0);
+  lv_obj_set_style_border_color(selectPromoPill_, lv_color_hex(0x93C5FD), 0);
   lv_obj_set_style_shadow_width(selectPromoPill_, 0, 0);
   lv_obj_set_style_pad_all(selectPromoPill_, 0, 0);
   lv_obj_set_style_clip_corner(selectPromoPill_, true, 0);
@@ -903,7 +901,7 @@ void WasherView::buildPages() {
   selectPromoBadgeLabel_ = lv_label_create(selectPromoBadge_);
   lv_label_set_text(selectPromoBadgeLabel_, "PROMO");
   lv_obj_set_style_text_font(selectPromoBadgeLabel_, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(selectPromoBadgeLabel_, lv_color_hex(0x0B111E), 0);
+  lv_obj_set_style_text_color(selectPromoBadgeLabel_, lv_color_hex(0x0F172A), 0);
   lv_obj_center(selectPromoBadgeLabel_);
 
   selectPromoText_ = lv_label_create(selectPromoPill_);
@@ -1020,7 +1018,7 @@ void WasherView::buildPages() {
     washerPromoBadgeLabel_[i] = lv_label_create(washerPromoBadge_[i]);
     lv_label_set_text(washerPromoBadgeLabel_[i], "-20%");
     lv_obj_set_style_text_font(washerPromoBadgeLabel_[i], &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(washerPromoBadgeLabel_[i], lv_color_hex(0x0B111E), 0);
+    lv_obj_set_style_text_color(washerPromoBadgeLabel_[i], lv_color_hex(0x0F172A), 0);
     lv_obj_center(washerPromoBadgeLabel_[i]);
     lv_obj_add_flag(washerPromoBadge_[i], LV_OBJ_FLAG_HIDDEN);
 
@@ -1041,8 +1039,9 @@ void WasherView::buildPages() {
     lv_obj_add_flag(priceCards_[i], LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(priceCards_[i], priceCardClicked, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(opt)));
 
-    // Colored bottom ribbon inside price card matching the temperature button
+    // Colored bottom ribbon inside price card matching the temperature button (switches to promo style on discount)
     lv_obj_t* priceRibbon = lv_obj_create(priceCards_[i]);
+    priceRibbons_[i] = priceRibbon;
     lv_obj_set_size(priceRibbon, 138, 19);
     lv_obj_align(priceRibbon, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_set_style_radius(priceRibbon, 6, 0);
@@ -1053,7 +1052,16 @@ void WasherView::buildPages() {
     lv_obj_clear_flag(priceRibbon, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(priceRibbon, LV_OBJ_FLAG_CLICKABLE);
 
-    // Sub-label inside colored ribbon ("PRICE", or original strikethrough price when promo active)
+    // Strikethrough original price on left of ribbon when slot promo is active
+    priceOrigLabels_[i] = lv_label_create(priceRibbon);
+    lv_label_set_text(priceOrigLabels_[i], "");
+    lv_obj_set_style_text_font(priceOrigLabels_[i], &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(priceOrigLabels_[i], lv_color_hex(0xDBEAFE), 0);
+    lv_obj_set_style_text_decor(priceOrigLabels_[i], LV_TEXT_DECOR_STRIKETHROUGH, 0);
+    lv_obj_align(priceOrigLabels_[i], LV_ALIGN_LEFT_MID, 6, 0);
+    lv_obj_add_flag(priceOrigLabels_[i], LV_OBJ_FLAG_HIDDEN);
+
+    // Sub-label inside colored ribbon ("PRICE" normally, or "-X%" discount text on right when promo active)
     lv_obj_t* priceTitle = lv_label_create(priceRibbon);
     priceRibbonLabels_[i] = priceTitle;
     lv_label_set_text(priceTitle, "PRICE");
@@ -1335,10 +1343,10 @@ void WasherView::buildPages() {
   lv_obj_set_size(qrPromoBadge_, 112, 32);
   lv_obj_set_pos(qrPromoBadge_, 12, 64);
   lv_obj_set_style_radius(qrPromoBadge_, 8, 0);
-  lv_obj_set_style_bg_color(qrPromoBadge_, lv_color_hex(0xB45309), 0);
+  lv_obj_set_style_bg_color(qrPromoBadge_, lv_color_hex(0x1E3A8A), 0);
   lv_obj_set_style_bg_opa(qrPromoBadge_, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(qrPromoBadge_, 2, 0);
-  lv_obj_set_style_border_color(qrPromoBadge_, lv_color_hex(0xFDE047), 0);
+  lv_obj_set_style_border_color(qrPromoBadge_, lv_color_hex(0xFACC15), 0);
   lv_obj_set_style_shadow_width(qrPromoBadge_, 0, 0);
   lv_obj_set_style_pad_all(qrPromoBadge_, 0, 0);
   lv_obj_clear_flag(qrPromoBadge_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -1346,7 +1354,7 @@ void WasherView::buildPages() {
   qrPromoBadgeLabel_ = lv_label_create(qrPromoBadge_);
   lv_label_set_text(qrPromoBadgeLabel_, "PROMO");
   lv_obj_set_style_text_font(qrPromoBadgeLabel_, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(qrPromoBadgeLabel_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_text_color(qrPromoBadgeLabel_, lv_color_hex(0xFDE047), 0);
   lv_obj_center(qrPromoBadgeLabel_);
   lv_obj_add_flag(qrPromoBadge_, LV_OBJ_FLAG_HIDDEN);
 
@@ -1355,10 +1363,10 @@ void WasherView::buildPages() {
   lv_obj_set_size(qrPromoSavePill_, 112, 28);
   lv_obj_set_pos(qrPromoSavePill_, 12, 244);
   lv_obj_set_style_radius(qrPromoSavePill_, 8, 0);
-  lv_obj_set_style_bg_color(qrPromoSavePill_, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_bg_color(qrPromoSavePill_, lv_color_hex(0x1D4ED8), 0);
   lv_obj_set_style_bg_opa(qrPromoSavePill_, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(qrPromoSavePill_, 1, 0);
-  lv_obj_set_style_border_color(qrPromoSavePill_, lv_color_hex(0xF59E0B), 0);
+  lv_obj_set_style_border_color(qrPromoSavePill_, lv_color_hex(0x93C5FD), 0);
   lv_obj_set_style_shadow_width(qrPromoSavePill_, 0, 0);
   lv_obj_set_style_pad_all(qrPromoSavePill_, 0, 0);
   lv_obj_clear_flag(qrPromoSavePill_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -1366,7 +1374,7 @@ void WasherView::buildPages() {
   qrPromoSaveLabel_ = lv_label_create(qrPromoSavePill_);
   lv_label_set_text(qrPromoSaveLabel_, "");
   lv_obj_set_style_text_font(qrPromoSaveLabel_, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(qrPromoSaveLabel_, lv_color_hex(0x64748B), 0);
+  lv_obj_set_style_text_color(qrPromoSaveLabel_, lv_color_hex(0xFFFFFF), 0);
   lv_obj_set_style_text_decor(qrPromoSaveLabel_, LV_TEXT_DECOR_STRIKETHROUGH, 0);
   lv_obj_center(qrPromoSaveLabel_);
   lv_obj_add_flag(qrPromoSavePill_, LV_OBJ_FLAG_HIDDEN);
@@ -2492,7 +2500,7 @@ void WasherView::buildDryerGroup() {
     dryerPromoBadgeLabel_[cab] = lv_label_create(dryerPromoBadge_[cab]);
     lv_label_set_text(dryerPromoBadgeLabel_[cab], "-20%");
     lv_obj_set_style_text_font(dryerPromoBadgeLabel_[cab], &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(dryerPromoBadgeLabel_[cab], lv_color_hex(0x0B111E), 0);
+    lv_obj_set_style_text_color(dryerPromoBadgeLabel_[cab], lv_color_hex(0x0F172A), 0);
     lv_obj_center(dryerPromoBadgeLabel_[cab]);
     lv_obj_add_flag(dryerPromoBadge_[cab], LV_OBJ_FLAG_HIDDEN);
 
@@ -2647,7 +2655,7 @@ void WasherView::buildSingleDryerGroup() {
   singleDryerPromoBadgeLabel_ = lv_label_create(singleDryerPromoBadge_);
   lv_label_set_text(singleDryerPromoBadgeLabel_, "-20%");
   lv_obj_set_style_text_font(singleDryerPromoBadgeLabel_, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(singleDryerPromoBadgeLabel_, lv_color_hex(0x0B111E), 0);
+  lv_obj_set_style_text_color(singleDryerPromoBadgeLabel_, lv_color_hex(0x0F172A), 0);
   lv_obj_center(singleDryerPromoBadgeLabel_);
   lv_obj_add_flag(singleDryerPromoBadge_, LV_OBJ_FLAG_HIDDEN);
 
@@ -2889,10 +2897,10 @@ void WasherView::buildVendingGroup() {
   lv_obj_set_size(vendingPromoPayBox_, 196, 34);
   lv_obj_align(vendingPromoPayBox_, LV_ALIGN_BOTTOM_MID, 0, -4);
   lv_obj_set_style_radius(vendingPromoPayBox_, 8, 0);
-  lv_obj_set_style_bg_color(vendingPromoPayBox_, lv_color_hex(0xB45309), 0);
+  lv_obj_set_style_bg_color(vendingPromoPayBox_, lv_color_hex(0x1D4ED8), 0);
   lv_obj_set_style_bg_opa(vendingPromoPayBox_, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(vendingPromoPayBox_, 1, 0);
-  lv_obj_set_style_border_color(vendingPromoPayBox_, lv_color_hex(0xFDE047), 0);
+  lv_obj_set_style_border_color(vendingPromoPayBox_, lv_color_hex(0x93C5FD), 0);
   lv_obj_set_style_shadow_width(vendingPromoPayBox_, 0, 0);
   lv_obj_set_style_pad_all(vendingPromoPayBox_, 0, 0);
   lv_obj_clear_flag(vendingPromoPayBox_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
@@ -2910,7 +2918,7 @@ void WasherView::buildVendingGroup() {
   vendingPromoBadgeLabel_ = lv_label_create(vendingPromoBadge_);
   lv_label_set_text(vendingPromoBadgeLabel_, "-20%");
   lv_obj_set_style_text_font(vendingPromoBadgeLabel_, &lv_font_montserrat_14, 0);
-  lv_obj_set_style_text_color(vendingPromoBadgeLabel_, lv_color_hex(0x0B111E), 0);
+  lv_obj_set_style_text_color(vendingPromoBadgeLabel_, lv_color_hex(0x0F172A), 0);
   lv_obj_center(vendingPromoBadgeLabel_);
 
   vendingPromoPayLabel_ = lv_label_create(vendingPromoPayBox_);
@@ -3553,6 +3561,7 @@ void WasherView::refreshSingleDryerUi(bool forceFull) {
 
 void WasherView::refreshWasherPriceCard(uint8_t idx) {
   if (idx >= 3) return;
+  static const uint32_t kCardAccentColors[3] = {0x1A8CFF, 0xF09B0A, 0xFF5522};
   const uint32_t price = prices_[idx];
   String text = (price > 0) ? (numberFormat(price) + " LAK") : String("-- LAK");
   priceLabels_[idx].text(text.c_str());
@@ -3560,18 +3569,33 @@ void WasherView::refreshWasherPriceCard(uint8_t idx) {
   uint32_t origPrice = 0;
   if (hasSlotPromoDiscount(promoState_, idx, price, &origPrice)) {
     const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
-    priceLabels_[idx].textColor(0xDC2626);
+    const bool isRoyal = (promoState_.themeId == PROMO_THEME_ROYAL);
+    char badgeBuf[24];
+    formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
+
+    priceLabels_[idx].textColor(pal.bg);
     priceLabels_[idx].align(Align::TopCenter, 0, 4);
+    if (priceCards_[idx]) {
+      lv_obj_set_style_border_color(priceCards_[idx], lv_color_hex(pal.bg), 0);
+    }
+    if (priceRibbons_[idx]) {
+      lv_obj_set_style_bg_color(priceRibbons_[idx], lv_color_hex(isRoyal ? 0x1E3A8A : pal.bg), 0);
+    }
+    if (priceOrigLabels_[idx]) {
+      String origStr = numberFormat(origPrice);
+      lv_label_set_text(priceOrigLabels_[idx], origStr.c_str());
+      lv_obj_set_style_text_color(priceOrigLabels_[idx], lv_color_hex(isRoyal ? 0xDBEAFE : 0xE2E8F0), 0);
+      lv_obj_clear_flag(priceOrigLabels_[idx], LV_OBJ_FLAG_HIDDEN);
+    }
     if (priceRibbonLabels_[idx]) {
-      String origStr = numberFormat(origPrice) + " LAK";
-      lv_label_set_text(priceRibbonLabels_[idx], origStr.c_str());
-      lv_obj_set_style_text_decor(priceRibbonLabels_[idx], LV_TEXT_DECOR_STRIKETHROUGH, 0);
+      lv_label_set_text(priceRibbonLabels_[idx], badgeBuf);
+      lv_obj_set_style_text_color(priceRibbonLabels_[idx], lv_color_hex(isRoyal ? 0xFACC15 : pal.badgeBg), 0);
+      lv_obj_set_style_text_decor(priceRibbonLabels_[idx], LV_TEXT_DECOR_NONE, 0);
+      lv_obj_align(priceRibbonLabels_[idx], LV_ALIGN_RIGHT_MID, -6, 0);
     }
     if (washerPromoBadge_[idx]) {
       lv_obj_set_style_bg_color(washerPromoBadge_[idx], lv_color_hex(pal.badgeBg), 0);
       if (washerPromoBadgeLabel_[idx]) {
-        char badgeBuf[24];
-        formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
         lv_label_set_text(washerPromoBadgeLabel_[idx], badgeBuf);
         lv_obj_set_style_text_color(washerPromoBadgeLabel_[idx], lv_color_hex(pal.badgeText), 0);
       }
@@ -3580,9 +3604,20 @@ void WasherView::refreshWasherPriceCard(uint8_t idx) {
   } else {
     priceLabels_[idx].textColor(0x0B2239);
     priceLabels_[idx].align(Align::TopCenter, 0, 6);
+    if (priceCards_[idx]) {
+      lv_obj_set_style_border_color(priceCards_[idx], lv_color_hex(kCardAccentColors[idx]), 0);
+    }
+    if (priceRibbons_[idx]) {
+      lv_obj_set_style_bg_color(priceRibbons_[idx], lv_color_hex(kCardAccentColors[idx]), 0);
+    }
+    if (priceOrigLabels_[idx]) {
+      lv_obj_add_flag(priceOrigLabels_[idx], LV_OBJ_FLAG_HIDDEN);
+    }
     if (priceRibbonLabels_[idx]) {
       lv_label_set_text(priceRibbonLabels_[idx], "PRICE");
+      lv_obj_set_style_text_color(priceRibbonLabels_[idx], lv_color_hex(0xFFFFFF), 0);
       lv_obj_set_style_text_decor(priceRibbonLabels_[idx], LV_TEXT_DECOR_NONE, 0);
+      lv_obj_center(priceRibbonLabels_[idx]);
     }
     if (washerPromoBadge_[idx]) {
       lv_obj_add_flag(washerPromoBadge_[idx], LV_OBJ_FLAG_HIDDEN);
@@ -3593,31 +3628,14 @@ void WasherView::refreshWasherPriceCard(uint8_t idx) {
 void WasherView::refreshPromoUi() {
   const bool showBanner = promoState_.active && promoState_.showBanner;
   const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
-  char fullBadge[24];
   char compactBadge[24];
-  formatAsciiPromoBadge(promoState_, fullBadge, sizeof(fullBadge), false);
   formatAsciiPromoBadge(promoState_, compactBadge, sizeof(compactBadge), true);
   const char* rawText = (promoState_.text[0] != '\0') ? promoState_.text : "ໂປຣໂມຊັ້ນພິເສດ";
   const String shapedText = shapeLaoText(rawText);
 
+  // Keep Page::Home 100% clean (promo banner is displayed on Select & QR pages only)
   if (homePromoBar_) {
-    if (showBanner) {
-      lv_obj_set_style_bg_color(homePromoBar_, lv_color_hex(pal.bg), 0);
-      lv_obj_set_style_border_color(homePromoBar_, lv_color_hex(pal.border), 0);
-      if (homePromoBadge_) lv_obj_set_style_bg_color(homePromoBadge_, lv_color_hex(pal.badgeBg), 0);
-      if (homePromoBadgeLabel_) {
-        lv_label_set_text(homePromoBadgeLabel_, fullBadge);
-        lv_obj_set_style_text_color(homePromoBadgeLabel_, lv_color_hex(pal.badgeText), 0);
-      }
-      if (homePromoText_) {
-        lv_label_set_text(homePromoText_, shapedText.c_str());
-        lv_obj_set_style_text_color(homePromoText_, lv_color_hex(pal.text), 0);
-      }
-      lv_obj_clear_flag(homePromoBar_, LV_OBJ_FLAG_HIDDEN);
-      lv_obj_move_foreground(homePromoBar_);
-    } else {
-      lv_obj_add_flag(homePromoBar_, LV_OBJ_FLAG_HIDDEN);
-    }
+    lv_obj_add_flag(homePromoBar_, LV_OBJ_FLAG_HIDDEN);
   }
 
   if (selectPromoPill_) {
@@ -4435,7 +4453,8 @@ void WasherView::buildSettings() {
   keyboard_ = lv_keyboard_create(settingsPage_.native());
   lv_obj_set_size(keyboard_, 480, 176);
   lv_obj_align(keyboard_, LV_ALIGN_BOTTOM_MID, 0, 0);
-  lv_obj_add_event_cb(keyboard_, keyboardEvent, LV_EVENT_ALL, this);
+  lv_obj_add_event_cb(keyboard_, keyboardEvent, LV_EVENT_READY, this);
+  lv_obj_add_event_cb(keyboard_, keyboardEvent, LV_EVENT_CANCEL, this);
   lv_obj_add_flag(keyboard_, LV_OBJ_FLAG_HIDDEN);
 
   keyboardPreviewCont_ = lv_obj_create(settingsPage_.native());
@@ -4547,6 +4566,14 @@ void WasherView::show(Page page) {
   const Page prevPage = currentPage_;
   currentPage_ = page;
   pageEnteredAt_ = millis();
+
+  if (page != Page::WifiScan && (scanningActive_ || wifiScanPendingStart_)) {
+    scanningActive_ = false;
+    wifiScanPendingStart_ = false;
+    wifiScanStartRetries_ = 0;
+    WiFi.scanDelete();
+  }
+
   Rect* pages[] = {&home_, &select_, &qr_, &payment_, &paymentSuccess_, &running_, &success_, &pause_, &pinPage_, &settingsPage_, &wifiScanPage_, &selectBank_};
   for (uint8_t i = 0; i < 12; ++i) pages[i]->hidden(i != static_cast<uint8_t>(page));
 
@@ -4677,6 +4704,7 @@ void WasherView::update() {
     }
   }
 
+  pollWifiScan(now);
   animateStatusPages(now);
 }
 
@@ -5205,11 +5233,13 @@ void WasherView::updateQrInfo(uint8_t option) {
   qrInfoLabel_.text(buf);
 
   const bool hasDiscount = promoState_.active && origTotal > dispPrice;
+  const bool isRoyalTheme = (promoState_.themeId == PROMO_THEME_ROYAL);
   if (qrPromoBadge_) {
     if (hasDiscount) {
       const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
-      lv_obj_set_style_bg_color(qrPromoBadge_, lv_color_hex(pal.bg), 0);
-      lv_obj_set_style_border_color(qrPromoBadge_, lv_color_hex(pal.border), 0);
+      lv_obj_set_style_bg_color(qrPromoBadge_, lv_color_hex(isRoyalTheme ? 0x1E3A8A : pal.bg), 0);
+      lv_obj_set_style_border_width(qrPromoBadge_, 2, 0);
+      lv_obj_set_style_border_color(qrPromoBadge_, lv_color_hex(isRoyalTheme ? 0xFACC15 : pal.border), 0);
       if (qrPromoBadgeLabel_) {
         char badgeBuf[24];
         formatAsciiPromoBadge(promoState_, badgeBuf, sizeof(badgeBuf), true);
@@ -5217,7 +5247,7 @@ void WasherView::updateQrInfo(uint8_t option) {
         String badgeDisp = b.startsWith("PROMO") ? b : ("PROMO " + b);
         if (badgeDisp.length() > 13) badgeDisp = b;
         lv_label_set_text(qrPromoBadgeLabel_, badgeDisp.c_str());
-        lv_obj_set_style_text_color(qrPromoBadgeLabel_, lv_color_hex(pal.text), 0);
+        lv_obj_set_style_text_color(qrPromoBadgeLabel_, lv_color_hex(isRoyalTheme ? 0xFDE047 : pal.text), 0);
       }
       lv_obj_clear_flag(qrPromoBadge_, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -5227,10 +5257,12 @@ void WasherView::updateQrInfo(uint8_t option) {
   if (qrPromoSavePill_) {
     if (hasDiscount) {
       const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
-      lv_obj_set_style_border_color(qrPromoSavePill_, lv_color_hex(pal.border), 0);
+      lv_obj_set_style_bg_color(qrPromoSavePill_, lv_color_hex(isRoyalTheme ? 0x1D4ED8 : 0xFFFFFF), 0);
+      lv_obj_set_style_border_color(qrPromoSavePill_, lv_color_hex(isRoyalTheme ? 0x93C5FD : pal.border), 0);
       if (qrPromoSaveLabel_) {
         String origStr = numberFormat(origTotal) + " LAK";
         lv_label_set_text(qrPromoSaveLabel_, origStr.c_str());
+        lv_obj_set_style_text_color(qrPromoSaveLabel_, lv_color_hex(isRoyalTheme ? 0xFFFFFF : 0x64748B), 0);
       }
       lv_obj_clear_flag(qrPromoSavePill_, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -6155,6 +6187,9 @@ void WasherView::buildWifiScanPage() {
 
 void WasherView::startWifiScan(uint8_t targetProfile) {
   scanTargetProfile_ = targetProfile;
+  scanningActive_ = false;
+  wifiScanPendingStart_ = false;
+  wifiScanStartRetries_ = 0;
   if (listener_) listener_->onWifiScanStarted();
   show(Page::WifiScan);
 
@@ -6165,13 +6200,13 @@ void WasherView::startWifiScan(uint8_t targetProfile) {
   wifiScanStatusLabel_.textColor(0x52D3A5);
   wifiScanStatusLabel_.text(shapeLaoText("ກຳລັງຄົ້ນຫາເຄືອຂ່າຍ Wi-Fi...").c_str());
   wifiScanStatusLabel_.hidden(false);
-  if (wifiScanList_) lv_obj_add_flag(wifiScanList_, LV_OBJ_FLAG_HIDDEN);
-
-  // Refresh display immediately so user sees the loading spinner & text
-  lv_refr_now(NULL);
+  if (wifiScanList_) {
+    lv_obj_clean(wifiScanList_);
+    lv_obj_add_flag(wifiScanList_, LV_OBJ_FLAG_HIDDEN);
+  }
 
   WiFi.mode(WIFI_STA);
-  WiFi.disconnect(false, false);
+  esp_wifi_disconnect();
   wifi_country_t country = {
     .cc = "LA",
     .schan = 1,
@@ -6182,52 +6217,171 @@ void WasherView::startWifiScan(uint8_t targetProfile) {
   esp_wifi_set_country(&country);
   esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
   WiFi.scanDelete();
-  delay(100);
 
-  int16_t status = WiFi.scanNetworks(false, false, false, 200);
-  Serial.printf("[WiFiScan] scan completed: %d networks found\n", status);
+  // Defer async scanNetworks() by 150ms so STA finishes disconnecting while LVGL spinner spins immediately
+  wifiScanPendingStart_ = true;
+  wifiScanStartRetries_ = 0;
+  scanningActive_ = true;
+  wifiScanStartedAt_ = millis();
+  nextWifiScanPollAt_ = wifiScanStartedAt_ + 150U;
+}
 
+void WasherView::pollWifiScan(uint32_t now) {
+  if (!scanningActive_ || currentPage_ != Page::WifiScan) return;
+  if (static_cast<int32_t>(now - nextWifiScanPollAt_) < 0) return;
+
+  if (wifiScanPendingStart_) {
+    const int16_t ret = WiFi.scanNetworks(/*async=*/true, /*show_hidden=*/false, /*passive=*/false, /*max_ms_per_chan=*/120);
+    Serial.printf("[WiFiScan] async scan start attempt %u -> ret=%d\n",
+                  static_cast<unsigned>(wifiScanStartRetries_ + 1), ret);
+    if (ret == WIFI_SCAN_FAILED) {
+      if (wifiScanStartRetries_ < 5) {
+        ++wifiScanStartRetries_;
+        esp_wifi_disconnect();
+        nextWifiScanPollAt_ = now + 200U;
+        return;
+      }
+      Serial.println("[WiFiScan] async scan start failed after retries");
+      wifiScanPendingStart_ = false;
+      wifiScanStartRetries_ = 0;
+      scanningActive_ = false;
+      WiFi.scanDelete();
+      populateWifiScanResults(0);
+      return;
+    }
+
+    wifiScanPendingStart_ = false;
+    wifiScanStartRetries_ = 0;
+    wifiScanStartedAt_ = now;
+    nextWifiScanPollAt_ = now + 150U;
+    if (ret >= 0) {
+      scanningActive_ = false;
+      populateWifiScanResults(ret);
+      WiFi.scanDelete();
+    }
+    return;
+  }
+
+  nextWifiScanPollAt_ = now + 120U;
+
+  const int16_t status = WiFi.scanComplete();
+  if (status == WIFI_SCAN_RUNNING) {
+    if (now - wifiScanStartedAt_ >= 10000U) {
+      Serial.println("[WiFiScan] async scan timed out (10s)");
+      scanningActive_ = false;
+      WiFi.scanDelete();
+      populateWifiScanResults(0);
+    }
+    return;
+  }
+
+  scanningActive_ = false;
+  Serial.printf("[WiFiScan] async scan completed: status=%d\n", status);
+  populateWifiScanResults(status);
+  WiFi.scanDelete();
+}
+
+void WasherView::populateWifiScanResults(int16_t count) {
   if (wifiScanSpinner_) lv_obj_add_flag(wifiScanSpinner_, LV_OBJ_FLAG_HIDDEN);
+  if (!wifiScanList_) return;
 
-  if (wifiScanList_) {
-    lv_obj_clean(wifiScanList_);
-    lv_obj_clear_flag(wifiScanList_, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clean(wifiScanList_);
+  lv_obj_clear_flag(wifiScanList_, LV_OBJ_FLAG_HIDDEN);
 
-    if (status <= 0) {
-      wifiScanStatusLabel_.text(shapeLaoText("ບໍ່ພົບເຄືອຂ່າຍ Wi-Fi ໃກ້ຄຽງ").c_str());
-      wifiScanStatusLabel_.textColor(0xE85D55);
-      wifiScanStatusLabel_.hidden(false);
-      lv_obj_t* btn = lv_list_add_btn(wifiScanList_, NULL, shapeLaoText("ບໍ່ພົບເຄືອຂ່າຍ Wi-Fi ໃກ້ຄຽງ").c_str());
-      lv_obj_set_style_text_font(btn, &notosanslao_shaped_20, 0);
-      lv_obj_set_style_text_color(btn, lv_color_hex(0xE85D55), 0);
-    } else {
-      wifiScanStatusLabel_.hidden(true);
-      scannedCount_ = status < 32 ? status : 32;
-      for (uint16_t i = 0; i < scannedCount_; ++i) {
-        scannedSsids_[i] = WiFi.SSID(i);
-        int rssi = WiFi.RSSI(i);
-        bool secured = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
-        if (scannedSsids_[i].isEmpty()) continue;
+  int32_t rssis[32];
+  bool securedFlags[32];
+  uint16_t uniqueCount = 0;
 
-        const char* sigBar = (rssi >= -60) ? "[||||] 100%" :
-                             (rssi >= -70) ? "[||| ] 75%"  :
-                             (rssi >= -80) ? "[||  ] 50%"  : "[|   ] 25%";
+  if (count > 0) {
+    for (int16_t i = 0; i < count; ++i) {
+      String ssid = WiFi.SSID(i);
+      if (ssid.isEmpty()) continue;
+      const int32_t rssi = WiFi.RSSI(i);
+      const bool secured = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
 
-        String itemText = "  " + scannedSsids_[i] + "   " + sigBar + (secured ? "  [LOCK]" : "");
-        lv_obj_t* btn = lv_list_add_btn(wifiScanList_, NULL, itemText.c_str());
-        lv_obj_set_style_text_font(btn, &lv_font_montserrat_14, 0);
-        lv_obj_set_style_bg_color(btn, lv_color_hex(0x223446), 0);
-        lv_obj_set_style_text_color(btn, lv_color_hex(0xFFFFFF), 0);
-        lv_obj_set_style_border_color(btn, lv_color_hex(0x2D3E4F), 0);
-        lv_obj_set_style_border_width(btn, 1, 0);
-        lv_obj_set_style_radius(btn, 6, 0);
-        lv_obj_set_style_pad_ver(btn, 8, 0);
+      // Deduplicate SSIDs, keeping the strongest RSSI
+      bool found = false;
+      for (uint16_t j = 0; j < uniqueCount; ++j) {
+        if (scannedSsids_[j] == ssid) {
+          found = true;
+          if (rssi > rssis[j]) {
+            rssis[j] = rssi;
+            securedFlags[j] = secured;
+          }
+          break;
+        }
+      }
+      if (!found) {
+        if (uniqueCount < 32) {
+          scannedSsids_[uniqueCount] = ssid;
+          rssis[uniqueCount] = rssi;
+          securedFlags[uniqueCount] = secured;
+          ++uniqueCount;
+        } else {
+          uint16_t minIdx = 0;
+          for (uint16_t j = 1; j < 32; ++j) {
+            if (rssis[j] < rssis[minIdx]) minIdx = j;
+          }
+          if (rssi > rssis[minIdx]) {
+            scannedSsids_[minIdx] = ssid;
+            rssis[minIdx] = rssi;
+            securedFlags[minIdx] = secured;
+          }
+        }
+      }
+    }
 
-        lv_obj_add_event_cb(btn, wifiListItemClicked, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
+    // Sort by RSSI descending so closest/strongest WiFi appears at the top
+    for (uint16_t i = 0; i + 1 < uniqueCount; ++i) {
+      uint16_t best = i;
+      for (uint16_t j = i + 1; j < uniqueCount; ++j) {
+        if (rssis[j] > rssis[best]) best = j;
+      }
+      if (best != i) {
+        String tmpSsid = scannedSsids_[i];
+        scannedSsids_[i] = scannedSsids_[best];
+        scannedSsids_[best] = tmpSsid;
+        const int32_t tmpRssi = rssis[i];
+        rssis[i] = rssis[best];
+        rssis[best] = tmpRssi;
+        const bool tmpSec = securedFlags[i];
+        securedFlags[i] = securedFlags[best];
+        securedFlags[best] = tmpSec;
       }
     }
   }
-  WiFi.scanDelete();
+
+  scannedCount_ = uniqueCount;
+  if (scannedCount_ == 0) {
+    wifiScanStatusLabel_.text(shapeLaoText("ບໍ່ພົບເຄືອຂ່າຍ Wi-Fi ໃກ້ຄຽງ").c_str());
+    wifiScanStatusLabel_.textColor(0xE85D55);
+    wifiScanStatusLabel_.hidden(false);
+    lv_obj_t* btn = lv_list_add_btn(wifiScanList_, NULL, shapeLaoText("ບໍ່ພົບເຄືອຂ່າຍ Wi-Fi ໃກ້ຄຽງ").c_str());
+    lv_obj_set_style_text_font(btn, &notosanslao_shaped_20, 0);
+    lv_obj_set_style_text_color(btn, lv_color_hex(0xE85D55), 0);
+    return;
+  }
+
+  wifiScanStatusLabel_.hidden(true);
+  for (uint16_t i = 0; i < scannedCount_; ++i) {
+    const int32_t rssi = rssis[i];
+    const bool secured = securedFlags[i];
+    const char* sigBar = (rssi >= -60) ? "[||||] 100%" :
+                         (rssi >= -70) ? "[||| ] 75%"  :
+                         (rssi >= -80) ? "[||  ] 50%"  : "[|   ] 25%";
+
+    String itemText = "  " + scannedSsids_[i] + "   " + sigBar + (secured ? "  [LOCK]" : "");
+    lv_obj_t* btn = lv_list_add_btn(wifiScanList_, NULL, itemText.c_str());
+    lv_obj_set_style_text_font(btn, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_bg_color(btn, lv_color_hex(0x223446), 0);
+    lv_obj_set_style_text_color(btn, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_color(btn, lv_color_hex(0x2D3E4F), 0);
+    lv_obj_set_style_border_width(btn, 1, 0);
+    lv_obj_set_style_radius(btn, 6, 0);
+    lv_obj_set_style_pad_ver(btn, 8, 0);
+
+    lv_obj_add_event_cb(btn, wifiListItemClicked, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
+  }
 }
 
 void WasherView::wifiScanEvent(lv_event_t* event) {
@@ -6240,6 +6394,10 @@ void WasherView::wifiScanEvent(lv_event_t* event) {
 void WasherView::wifiListItemClicked(lv_event_t* event) {
   if (!instance_) return;
   if (instance_->listener_) instance_->listener_->beep(1);
+  instance_->scanningActive_ = false;
+  instance_->wifiScanPendingStart_ = false;
+  instance_->wifiScanStartRetries_ = 0;
+  WiFi.scanDelete();
   uintptr_t idx = reinterpret_cast<uintptr_t>(lv_event_get_user_data(event));
   String selectedSsid = "";
   if (idx < instance_->scannedCount_) {
@@ -6252,7 +6410,6 @@ void WasherView::wifiListItemClicked(lv_event_t* event) {
       if (instance_->wifiSwitch_[1]) lv_obj_add_state(instance_->wifiSwitch_[1], LV_STATE_CHECKED);
     }
   }
-  instance_->scanningActive_ = false;
   instance_->show(Page::Settings);
   if (!selectedSsid.isEmpty()) {
     instance_->setWifiStatus(String("ເລືອກ ") + selectedSsid + " ແລ້ວ — ກະລຸນາໃສ່ລະຫັດຜ່ານ ແລ້ວກົດ ເຊື່ອມຕໍ່");
@@ -6263,6 +6420,8 @@ void WasherView::wifiScanBackClicked(washerui::Object&, void*) {
   if (instance_ && instance_->listener_) instance_->listener_->beep(1);
   if (instance_) {
     instance_->scanningActive_ = false;
+    instance_->wifiScanPendingStart_ = false;
+    instance_->wifiScanStartRetries_ = 0;
     WiFi.scanDelete();
     if (instance_->listener_) instance_->listener_->onWifiScanEnded();
     instance_->show(Page::Settings);

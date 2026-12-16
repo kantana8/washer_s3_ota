@@ -56,6 +56,9 @@ class WasherView {
   void hideOtaProgress();
   Page page() const { return currentPage_; }
   bool isQrLoaded() const { return qrCodeLoaded_; }
+  bool isKeyboardVisible() const {
+    return currentPage_ == Page::Settings && keyboard_ && !lv_obj_has_flag(keyboard_, LV_OBJ_FLAG_HIDDEN);
+  }
 
  private:
   static WasherView* instance_;
@@ -116,6 +119,8 @@ class WasherView {
   void buildSettings();
   void buildWifiScanPage();
   void startWifiScan(uint8_t targetProfile);
+  void pollWifiScan(uint32_t now);
+  void populateWifiScanResults(int16_t count);
   void configurePage(washerui::Rect& page, uint32_t color);
   void saveSettings();
   void appendPin(char key);
@@ -185,6 +190,8 @@ class WasherView {
   washerui::Button optionButtons_[3];
   washerui::Label priceLabels_[3];
   lv_obj_t* priceCards_[3] = {};
+  lv_obj_t* priceRibbons_[3] = {};
+  lv_obj_t* priceOrigLabels_[3] = {};
   lv_obj_t* priceRibbonLabels_[3] = {};
   lv_obj_t* washerPromoBadge_[3] = {};
   lv_obj_t* washerPromoBadgeLabel_[3] = {};
@@ -430,7 +437,10 @@ class WasherView {
   lv_obj_t* wifiScanList_ = nullptr;
   uint8_t scanTargetProfile_ = 0;
   bool scanningActive_ = false;
-  uint32_t scanStartedAt_ = 0;
+  bool wifiScanPendingStart_ = false;
+  uint8_t wifiScanStartRetries_ = 0;
+  uint32_t wifiScanStartedAt_ = 0;
+  uint32_t nextWifiScanPollAt_ = 0;
   String scannedSsids_[32];
   uint16_t scannedCount_ = 0;
 };

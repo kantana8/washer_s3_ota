@@ -8,7 +8,7 @@ void PromoState::clear() {
   showBanner = false;
   promoId = 0;
   endTs = 0;
-  themeId = PROMO_THEME_AMBER;
+  themeId = PROMO_THEME_ROYAL;
   dtype = PROMO_NONE;
   dval = 0.0;
   minPrice = 1000;

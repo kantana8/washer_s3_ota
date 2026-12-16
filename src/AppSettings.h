@@ -18,7 +18,8 @@ enum PromoDiscountType : uint8_t {
 };
 
 enum PromoThemeId : uint8_t {
-  PROMO_THEME_AMBER   = 0,
+  PROMO_THEME_ROYAL   = 0,  // Style A: Royal Blue & Neon Gold (default + legacy "amber")
+  PROMO_THEME_AMBER   = 0,  // Legacy alias -> Theme 0
   PROMO_THEME_RED     = 1,
   PROMO_THEME_EMERALD = 2,
   PROMO_THEME_PURPLE  = 3,
@@ -30,7 +31,7 @@ struct PromoState {
   bool showBanner = false;
   uint32_t promoId = 0;
   uint32_t endTs = 0;
-  uint8_t themeId = PROMO_THEME_AMBER;
+  uint8_t themeId = PROMO_THEME_ROYAL;
   uint8_t dtype = PROMO_NONE;
   double dval = 0.0;
   int32_t minPrice = 1000;
