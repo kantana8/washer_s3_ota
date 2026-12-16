@@ -63,6 +63,9 @@ volatile uint8_t s_lastWifiDiscReason = 0;
 volatile bool s_wifiAssociated = false;
 volatile uint8_t s_wifiStageDiscCount = 0;
 char s_lastWifiDiscSsid[33] = {0};
+volatile uint32_t s_wifiScanDoneSeq = 0;
+volatile uint32_t s_wifiScanDoneStatus = 0;
+volatile uint8_t s_wifiScanDoneNum = 0;
 
 void onArduinoWifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
   if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
@@ -80,6 +83,15 @@ void onArduinoWifiEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
     s_lastWifiDiscSsid[len] = '\0';
     Serial.printf("[WiFiEvent] Disconnected from '%s', reason=%u (discCnt=%u)\n",
                   s_lastWifiDiscSsid, s_lastWifiDiscReason, s_wifiStageDiscCount);
+  } else if (event == ARDUINO_EVENT_WIFI_SCAN_DONE) {
+    s_wifiScanDoneStatus = info.wifi_scan_done.status;
+    s_wifiScanDoneNum = info.wifi_scan_done.number;
+    __sync_synchronize();
+    s_wifiScanDoneSeq = s_wifiScanDoneSeq + 1U;
+    Serial.printf("[WiFiEvent] Scan done: seq=%lu status=%lu num=%u\n",
+                  static_cast<unsigned long>(s_wifiScanDoneSeq),
+                  static_cast<unsigned long>(s_wifiScanDoneStatus),
+                  static_cast<unsigned>(s_wifiScanDoneNum));
   }
 }
 
@@ -108,11 +120,12 @@ void relayTaskFunc(void* /*param*/) {
 
 void applyRouterCompatWifiConfig() {
   // Enable 2.4GHz Channels 1..13 (Laos/Asia routers often auto-select Channel 12 or 13)
+  // Configured ONCE at init to avoid resetting PHY init data or writing Flash before scans/connects.
   wifi_country_t country = {
     .cc = "LA",
     .schan = 1,
     .nchan = 13,
-    .max_tx_power = 78,
+    .max_tx_power = 20, // 20 dBm per ESP-IDF wifi_country_t spec
     .policy = WIFI_COUNTRY_POLICY_MANUAL
   };
   esp_wifi_set_country(&country);
@@ -139,15 +152,6 @@ void startWifiCompatStage(uint8_t stageStep, const String& rawSsid, const String
   s_wifiAssociated = false;
   s_wifiStageDiscCount = 0;
   s_lastWifiDiscReason = 0;
-
-  wifi_country_t country = {
-    .cc = "LA",
-    .schan = 1,
-    .nchan = 13,
-    .max_tx_power = 78,
-    .policy = WIFI_COUNTRY_POLICY_MANUAL
-  };
-  esp_wifi_set_country(&country);
 
   const uint8_t modeIdx = stageStep % 4;
   // 4-stage router compatibility engine (ESP32-S3):
@@ -779,6 +783,20 @@ void WasherController::onWifiScanEnded() {
   connectWifiProfile(wifiProfile_);
 }
 
+uint32_t WasherController::wifiScanDoneSeq() {
+  const uint32_t seq = s_wifiScanDoneSeq;
+  __sync_synchronize();
+  return seq;
+}
+
+uint32_t WasherController::wifiScanDoneStatus() {
+  return s_wifiScanDoneStatus;
+}
+
+uint8_t WasherController::wifiScanDoneNum() {
+  return s_wifiScanDoneNum;
+}
+
 void WasherController::mqttThunk(char* topic, uint8_t* payload, unsigned int length) {
   if (!instance_) return;
   const String topicStr(topic);
@@ -880,7 +898,7 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
               const uint32_t p = v["price"] | 0;
               const bool en = v["enabled"] | true;
               prices_[idx] = en ? p : 0;
-              optionOffline_[idx] = !en;
+              optionOffline_[idx] = adminDisabled_ ? true : !en;
               view_.setPrice(idx + 1, prices_[idx]);
               ++idx;
             }

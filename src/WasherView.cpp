@@ -1,7 +1,9 @@
 #include "WasherView.h"
 #include "AppConfig.h"
+#include "WasherController.h"
 
 #include <WiFi.h>
+#include <esp_err.h>
 #include <esp_wifi.h>
 #include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
@@ -4571,6 +4573,8 @@ void WasherView::show(Page page) {
     scanningActive_ = false;
     wifiScanPendingStart_ = false;
     wifiScanStartRetries_ = 0;
+    scanAbortRetries_ = 0;
+    esp_wifi_scan_stop();
     WiFi.scanDelete();
   }
 
@@ -6190,7 +6194,15 @@ void WasherView::startWifiScan(uint8_t targetProfile) {
   scanningActive_ = false;
   wifiScanPendingStart_ = false;
   wifiScanStartRetries_ = 0;
-  if (listener_) listener_->onWifiScanStarted();
+  scanAbortRetries_ = 0;
+  if (WiFi.getMode() != WIFI_STA) {
+    WiFi.mode(WIFI_STA);
+  }
+  if (listener_) {
+    listener_->onWifiScanStarted();
+  } else {
+    esp_wifi_disconnect();
+  }
   show(Page::WifiScan);
 
   String title = targetProfile == 0 ? "ຄົ້ນຫາສຳລັບ WiFi 1" : "ຄົ້ນຫາສຳລັບ WiFi 2";
@@ -6205,25 +6217,23 @@ void WasherView::startWifiScan(uint8_t targetProfile) {
     lv_obj_add_flag(wifiScanList_, LV_OBJ_FLAG_HIDDEN);
   }
 
-  WiFi.mode(WIFI_STA);
-  esp_wifi_disconnect();
-  wifi_country_t country = {
-    .cc = "LA",
-    .schan = 1,
-    .nchan = 13,
-    .max_tx_power = 78,
-    .policy = WIFI_COUNTRY_POLICY_MANUAL
-  };
-  esp_wifi_set_country(&country);
-  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+  // Stop any previous scan, clear cached Arduino scan results, and restore full 11b/g/n HT20 + 19 dBm TX
+  // (Stage 2/3 of the 4-stage connect engine could have left 11b/g-only, HT40, or low TX power).
+  // Do NOT call esp_wifi_disconnect() a second time (onWifiScanStarted already issued it) and
+  // do NOT call esp_wifi_set_country() here (already configured once in applyRouterCompatWifiConfig).
+  esp_wifi_scan_stop();
   WiFi.scanDelete();
+  esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+  esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+  esp_wifi_set_max_tx_power(76);
 
-  // Defer async scanNetworks() by 150ms so STA finishes disconnecting while LVGL spinner spins immediately
+  // Defer esp_wifi_scan_start() by 250ms so STA finishes disconnecting while LVGL spinner spins smoothly
   wifiScanPendingStart_ = true;
   wifiScanStartRetries_ = 0;
+  scanAbortRetries_ = 0;
   scanningActive_ = true;
   wifiScanStartedAt_ = millis();
-  nextWifiScanPollAt_ = wifiScanStartedAt_ + 150U;
+  nextWifiScanPollAt_ = wifiScanStartedAt_ + 250U;
 }
 
 void WasherView::pollWifiScan(uint32_t now) {
@@ -6231,20 +6241,44 @@ void WasherView::pollWifiScan(uint32_t now) {
   if (static_cast<int32_t>(now - nextWifiScanPollAt_) < 0) return;
 
   if (wifiScanPendingStart_) {
-    const int16_t ret = WiFi.scanNetworks(/*async=*/true, /*show_hidden=*/false, /*passive=*/false, /*max_ms_per_chan=*/120);
-    Serial.printf("[WiFiScan] async scan start attempt %u -> ret=%d\n",
-                  static_cast<unsigned>(wifiScanStartRetries_ + 1), ret);
-    if (ret == WIFI_SCAN_FAILED) {
-      if (wifiScanStartRetries_ < 5) {
+    // Bypass Arduino-ESP32 v2.0.17 WiFi.scanNetworks() completely:
+    // 1) Avoids its 2400ms _scanTimeout bug (max_ms_per_chan * 20 checked BEFORE WIFI_SCAN_DONE_BIT).
+    // 2) Zero-initializes wifi_scan_config_t so passive & home_chan_dwell_time never hold stack garbage.
+    wifi_scan_config_t scanCfg;
+    memset(&scanCfg, 0, sizeof(scanCfg));
+    scanCfg.channel = 0;
+    scanCfg.show_hidden = false;
+    scanCfg.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+    scanCfg.scan_time.active.min = 0;
+    scanCfg.scan_time.active.max = 200;
+    scanCfg.scan_time.passive = 360;
+    scanCfg.home_chan_dwell_time = 30;
+
+    WiFi.scanDelete();
+    scanStartSeq_ = WasherController::wifiScanDoneSeq();
+    const esp_err_t err = esp_wifi_scan_start(&scanCfg, false);
+    Serial.printf("[WiFiScan] esp_wifi_scan_start attempt %u -> %s (0x%x)\n",
+                  static_cast<unsigned>(wifiScanStartRetries_ + 1),
+                  esp_err_to_name(err),
+                  static_cast<unsigned>(err));
+    if (err != ESP_OK) {
+      if (wifiScanStartRetries_ < 12) {
         ++wifiScanStartRetries_;
-        esp_wifi_disconnect();
-        nextWifiScanPollAt_ = now + 200U;
+        if (wifiScanStartRetries_ == 5 && err == ESP_ERR_WIFI_STATE) {
+          Serial.println("[WiFiScan] STA still busy at retry #5 -> issuing single esp_wifi_disconnect()");
+          esp_wifi_disconnect();
+        }
+        nextWifiScanPollAt_ = now + 250U;
         return;
       }
-      Serial.println("[WiFiScan] async scan start failed after retries");
+      Serial.printf("[WiFiScan] esp_wifi_scan_start failed after 12 retries: %s (0x%x)\n",
+                    esp_err_to_name(err),
+                    static_cast<unsigned>(err));
       wifiScanPendingStart_ = false;
       wifiScanStartRetries_ = 0;
+      scanAbortRetries_ = 0;
       scanningActive_ = false;
+      esp_wifi_scan_stop();
       WiFi.scanDelete();
       populateWifiScanResults(0);
       return;
@@ -6254,30 +6288,78 @@ void WasherView::pollWifiScan(uint32_t now) {
     wifiScanStartRetries_ = 0;
     wifiScanStartedAt_ = now;
     nextWifiScanPollAt_ = now + 150U;
-    if (ret >= 0) {
-      scanningActive_ = false;
-      populateWifiScanResults(ret);
-      WiFi.scanDelete();
-    }
     return;
   }
 
   nextWifiScanPollAt_ = now + 120U;
 
-  const int16_t status = WiFi.scanComplete();
-  if (status == WIFI_SCAN_RUNNING) {
-    if (now - wifiScanStartedAt_ >= 10000U) {
-      Serial.println("[WiFiScan] async scan timed out (10s)");
-      scanningActive_ = false;
-      WiFi.scanDelete();
-      populateWifiScanResults(0);
+  uint32_t doneSeq = WasherController::wifiScanDoneSeq();
+  bool eventDone = (doneSeq != scanStartSeq_);
+  if (!eventDone) {
+    const int16_t fallbackCount = WiFi.scanComplete();
+    if (fallbackCount >= 0) {
+      doneSeq = WasherController::wifiScanDoneSeq();
+      if (doneSeq != scanStartSeq_) {
+        eventDone = true;
+      } else if (fallbackCount > 0) {
+        Serial.printf("[WiFiScan] async scan done via WiFi.scanComplete fallback: count=%d elapsed=%lums\n",
+                      static_cast<int>(fallbackCount),
+                      static_cast<unsigned long>(now - wifiScanStartedAt_));
+        scanningActive_ = false;
+        scanAbortRetries_ = 0;
+        populateWifiScanResults(fallbackCount);
+        WiFi.scanDelete();
+        return;
+      }
     }
+    if (!eventDone) {
+      if (now - wifiScanStartedAt_ >= 12000U) {
+        Serial.println("[WiFiScan] async scan timed out (12s)");
+        scanningActive_ = false;
+        scanAbortRetries_ = 0;
+        esp_wifi_scan_stop();
+        WiFi.scanDelete();
+        populateWifiScanResults(0);
+      }
+      return;
+    }
+  }
+
+  const uint32_t doneStatus = WasherController::wifiScanDoneStatus();
+  const uint8_t doneNum = WasherController::wifiScanDoneNum();
+  int16_t count = WiFi.scanComplete();
+  Serial.printf("[WiFiScan] async scan done: seq=%lu status=%lu num=%u count=%d elapsed=%lums\n",
+                static_cast<unsigned long>(doneSeq),
+                static_cast<unsigned long>(doneStatus),
+                static_cast<unsigned>(doneNum),
+                static_cast<int>(count),
+                static_cast<unsigned long>(now - wifiScanStartedAt_));
+
+  if (doneStatus != 0) {
+    esp_wifi_scan_stop();
+    WiFi.scanDelete();
+    if (scanAbortRetries_ < 2) {
+      ++scanAbortRetries_;
+      Serial.printf("[WiFiScan] scan aborted (status=%lu), retrying (%u/2) in 250ms\n",
+                    static_cast<unsigned long>(doneStatus),
+                    static_cast<unsigned>(scanAbortRetries_));
+      wifiScanPendingStart_ = true;
+      wifiScanStartRetries_ = 0;
+      nextWifiScanPollAt_ = now + 250U;
+      return;
+    }
+    Serial.printf("[WiFiScan] scan aborted (status=%lu) after retries\n",
+                  static_cast<unsigned long>(doneStatus));
+    scanningActive_ = false;
+    scanAbortRetries_ = 0;
+    populateWifiScanResults(0);
     return;
   }
 
   scanningActive_ = false;
-  Serial.printf("[WiFiScan] async scan completed: status=%d\n", status);
-  populateWifiScanResults(status);
+  scanAbortRetries_ = 0;
+  if (count < 0) count = 0;
+  populateWifiScanResults(count);
   WiFi.scanDelete();
 }
 
@@ -6397,6 +6479,8 @@ void WasherView::wifiListItemClicked(lv_event_t* event) {
   instance_->scanningActive_ = false;
   instance_->wifiScanPendingStart_ = false;
   instance_->wifiScanStartRetries_ = 0;
+  instance_->scanAbortRetries_ = 0;
+  esp_wifi_scan_stop();
   WiFi.scanDelete();
   uintptr_t idx = reinterpret_cast<uintptr_t>(lv_event_get_user_data(event));
   String selectedSsid = "";
@@ -6422,6 +6506,8 @@ void WasherView::wifiScanBackClicked(washerui::Object&, void*) {
     instance_->scanningActive_ = false;
     instance_->wifiScanPendingStart_ = false;
     instance_->wifiScanStartRetries_ = 0;
+    instance_->scanAbortRetries_ = 0;
+    esp_wifi_scan_stop();
     WiFi.scanDelete();
     if (instance_->listener_) instance_->listener_->onWifiScanEnded();
     instance_->show(Page::Settings);

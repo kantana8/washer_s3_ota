@@ -439,6 +439,8 @@ class WasherView {
   bool scanningActive_ = false;
   bool wifiScanPendingStart_ = false;
   uint8_t wifiScanStartRetries_ = 0;
+  uint8_t scanAbortRetries_ = 0;
+  uint32_t scanStartSeq_ = 0;
   uint32_t wifiScanStartedAt_ = 0;
   uint32_t nextWifiScanPollAt_ = 0;
   String scannedSsids_[32];

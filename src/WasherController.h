@@ -26,6 +26,10 @@ class WasherController : public WasherViewListener {
   void onWifiScanEnded() override;
   void beep(uint8_t count) override;
 
+  static uint32_t wifiScanDoneSeq();
+  static uint32_t wifiScanDoneStatus();
+  static uint8_t wifiScanDoneNum();
+
  private:
   static WasherController* instance_;
   static void mqttThunk(char* topic, uint8_t* payload, unsigned int length);
