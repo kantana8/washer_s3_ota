@@ -893,14 +893,43 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
           if (doc["options"].is<JsonArray>()) {
             JsonArray opts = doc["options"].as<JsonArray>();
             uint8_t idx = 0;
+            bool durationsChanged = false;
             for (JsonVariant v : opts) {
               if (idx >= 4) break;
+              uint8_t slotIdx = idx;
+              if (v["slot"].is<uint8_t>()) {
+                const uint8_t s = v["slot"].as<uint8_t>();
+                if (s >= 1 && s <= 4) slotIdx = s - 1;
+              }
               const uint32_t p = v["price"] | 0;
               const bool en = v["enabled"] | true;
-              prices_[idx] = en ? p : 0;
-              optionOffline_[idx] = adminDisabled_ ? true : !en;
-              view_.setPrice(idx + 1, prices_[idx]);
+              prices_[slotIdx] = en ? p : 0;
+              optionOffline_[slotIdx] = adminDisabled_ ? true : !en;
+              view_.setPrice(slotIdx + 1, prices_[slotIdx]);
+              const uint16_t dur = v["duration"] | 0;
+              if (dur >= 1 && dur <= 180) {
+                if (m == MODE_DRYER) {
+                  if (settings_.dryerDurationMinutes[slotIdx] != dur) {
+                    settings_.dryerDurationMinutes[slotIdx] = dur;
+                    durationsChanged = true;
+                  }
+                } else if (m == MODE_SINGLE_DRYER) {
+                  if (slotIdx < 2 && settings_.singleDryerDurationMinutes[slotIdx] != dur) {
+                    settings_.singleDryerDurationMinutes[slotIdx] = dur;
+                    durationsChanged = true;
+                  }
+                } else if (m == MODE_WASHER) {
+                  if (settings_.durationMinutes[slotIdx] != dur) {
+                    settings_.durationMinutes[slotIdx] = dur;
+                    durationsChanged = true;
+                  }
+                }
+              }
               ++idx;
+            }
+            if (durationsChanged) {
+              settings_.save();
+              Serial.printf("[MQTT] Synced option durations (mode=%u)\n", static_cast<unsigned>(m));
             }
           }
           view_.setDeviceMode(m);

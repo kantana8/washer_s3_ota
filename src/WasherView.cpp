@@ -3284,6 +3284,18 @@ void WasherView::refreshDryerCabinetUi(uint8_t cabIdx, bool forceFull) {
 
   const PromoThemePalette& pal = getPromoThemePalette(promoState_.themeId);
   if (state == 0) {
+    if (dryerIconLabel_[cabIdx]) {
+      String mStr = String(startMins) + "m";
+      lv_label_set_text(dryerIconLabel_[cabIdx], mStr.c_str());
+    }
+    if (dryerSubInfoLabel_[cabIdx]) {
+      String info = "ກີບ (ອົບ " + String(startMins) + " ນາທີ)";
+      lv_label_set_text(dryerSubInfoLabel_[cabIdx], shapeLaoText(info.c_str()).c_str());
+    }
+    if (dryerReadyLabel_[cabIdx]) {
+      String extInfo = "ຕໍ່ເວລາ +" + String(extMins) + "m • " + numberFormat(extBasePrice) + " LAK";
+      lv_label_set_text(dryerReadyLabel_[cabIdx], shapeLaoText(extInfo.c_str()).c_str());
+    }
     String numOnly = numberFormat(startPrice);
     String priceStr = numOnly + " LAK";
     lv_label_set_text(dryerTimerLabel_[cabIdx], numOnly.c_str());
@@ -3494,6 +3506,18 @@ void WasherView::refreshSingleDryerUi(bool forceFull) {
   bool showPromo = false;
 
   if (state == 0) {
+    if (singleDryerIconLabel_) {
+      String mStr = String(startMins) + "m";
+      lv_label_set_text(singleDryerIconLabel_, mStr.c_str());
+    }
+    if (singleDryerSubLabel_) {
+      String info = "ກີບ (ອົບ " + String(startMins) + " ນາທີ)";
+      lv_label_set_text(singleDryerSubLabel_, shapeLaoText(info.c_str()).c_str());
+    }
+    if (singleDryerReadyLabel_) {
+      String readyTxt = "ຕໍ່ເວລາ +" + String(extMins) + " ນາທີ = " + numberFormat(extBasePrice) + " LAK";
+      lv_label_set_text(singleDryerReadyLabel_, shapeLaoText(readyTxt.c_str()).c_str());
+    }
     String numOnly = numberFormat(startPrice);
     String priceStr = numOnly + " LAK";
     lv_label_set_text(singleDryerMainLabel_, numOnly.c_str());
@@ -4367,12 +4391,12 @@ void WasherView::buildSettings() {
   String timeOptions;
   for (uint16_t n = 1; n <= 180; ++n) { if (n > 1) timeOptions += '\n'; timeOptions += n; }
   for (uint8_t i = 0; i < 4; ++i) {
-    timerRowOptLabels_[i] = makeLabel(timerTab, ("OPTION " + String(i + 1)).c_str(), 8, 6 + i * 48);
+    timerRowOptLabels_[i] = makeLabel(timerTab, ("OPTION " + String(i + 1)).c_str(), 4, 8 + i * 48, &lv_font_montserrat_14);
     timeDropdown_[i] = lv_dropdown_create(timerTab);
     lv_dropdown_set_options(timeDropdown_[i], timeOptions.c_str());
     lv_obj_set_size(timeDropdown_[i], 120, 38);
-    lv_obj_set_pos(timeDropdown_[i], 130, i * 48);
-    makeLabel(timerTab, "ນາທີ", 270, 6 + i * 48, &notosanslao_shaped_25);
+    lv_obj_set_pos(timeDropdown_[i], 144, i * 48);
+    makeLabel(timerTab, "ນາທີ", 276, 6 + i * 48, &notosanslao_shaped_25);
   }
   refreshTimerTabUi();
 
@@ -5036,23 +5060,33 @@ void WasherView::updateSelectBankInfo(uint8_t option) {
   if (deviceMode_ == MODE_DRYER) {
     const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
     const String d2 = (settings_ && !settings_->dryerNo[1].isEmpty()) ? settings_->dryerNo[1] : "2";
+    const uint8_t m = (option >= 3 && activeMultiplier_ >= 1) ? activeMultiplier_ : 1;
+    const uint16_t baseMin = (settings_ && settings_->dryerDurationMinutes[option - 1] > 0)
+                                 ? settings_->dryerDurationMinutes[option - 1]
+                                 : ((option <= 2) ? 28 : 5);
+    const uint16_t totalMin = (option >= 3) ? (baseMin * m) : baseMin;
     String dName;
-    if (option == 1) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ເລີ່ມອົບໃໝ່)";
-    else if (option == 2) dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ເລີ່ມອົບໃໝ່)";
-    else if (option == 3) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ຕໍ່ເວລາ)";
-    else dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ຕໍ່ເວລາ)";
-    if (option >= 3 && activeMultiplier_ > 1) {
-      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(activeMultiplier_), priceText.c_str());
+    if (option == 1) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ເລີ່ມ " + String(totalMin) + "m)";
+    else if (option == 2) dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ເລີ່ມ " + String(totalMin) + "m)";
+    else if (option == 3) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ຕໍ່ +" + String(totalMin) + "m)";
+    else dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ຕໍ່ +" + String(totalMin) + "m)";
+    if (option >= 3 && m > 1) {
+      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(m), priceText.c_str());
     } else {
       snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
     }
   } else if (deviceMode_ == MODE_SINGLE_DRYER) {
     const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
+    const uint8_t m = (option == 2 && activeMultiplier_ >= 1) ? activeMultiplier_ : 1;
+    const uint16_t baseMin = (option == 2)
+                                 ? ((settings_ && settings_->singleDryerDurationMinutes[1] > 0) ? settings_->singleDryerDurationMinutes[1] : 5)
+                                 : ((settings_ && settings_->singleDryerDurationMinutes[0] > 0) ? settings_->singleDryerDurationMinutes[0] : 28);
+    const uint16_t totalMin = (option == 2) ? (baseMin * m) : baseMin;
     String dName = (option == 1)
-                       ? ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ເລີ່ມອົບ)")
-                       : ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ຕໍ່ເວລາ)");
-    if (option == 2 && activeMultiplier_ > 1) {
-      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(activeMultiplier_), priceText.c_str());
+                       ? ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ເລີ່ມ " + String(totalMin) + "m)")
+                       : ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ຕໍ່ +" + String(totalMin) + "m)");
+    if (option == 2 && m > 1) {
+      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(m), priceText.c_str());
     } else {
       snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
     }
@@ -5233,23 +5267,33 @@ void WasherView::updateQrInfo(uint8_t option) {
   if (deviceMode_ == MODE_DRYER) {
     const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
     const String d2 = (settings_ && !settings_->dryerNo[1].isEmpty()) ? settings_->dryerNo[1] : "2";
+    const uint8_t m = (option >= 3 && activeMultiplier_ >= 1) ? activeMultiplier_ : 1;
+    const uint16_t baseMin = (settings_ && settings_->dryerDurationMinutes[option - 1] > 0)
+                                 ? settings_->dryerDurationMinutes[option - 1]
+                                 : ((option <= 2) ? 28 : 5);
+    const uint16_t totalMin = (option >= 3) ? (baseMin * m) : baseMin;
     String dName;
-    if (option == 1) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ເລີ່ມອົບໃໝ່)";
-    else if (option == 2) dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ເລີ່ມອົບໃໝ່)";
-    else if (option == 3) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ຕໍ່ເວລາ)";
-    else dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ຕໍ່ເວລາ)";
-    if (option >= 3 && activeMultiplier_ > 1) {
-      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(activeMultiplier_), priceText.c_str());
+    if (option == 1) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ເລີ່ມ " + String(totalMin) + "m)";
+    else if (option == 2) dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ເລີ່ມ " + String(totalMin) + "m)";
+    else if (option == 3) dName = "ຕູ້ອົບເທິງ #" + d1 + " (ຕໍ່ +" + String(totalMin) + "m)";
+    else dName = "ຕູ້ອົບລຸ່ມ #" + d2 + " (ຕໍ່ +" + String(totalMin) + "m)";
+    if (option >= 3 && m > 1) {
+      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(m), priceText.c_str());
     } else {
       snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
     }
   } else if (deviceMode_ == MODE_SINGLE_DRYER) {
     const String d1 = (settings_ && !settings_->dryerNo[0].isEmpty()) ? settings_->dryerNo[0] : "1";
+    const uint8_t m = (option == 2 && activeMultiplier_ >= 1) ? activeMultiplier_ : 1;
+    const uint16_t baseMin = (option == 2)
+                                 ? ((settings_ && settings_->singleDryerDurationMinutes[1] > 0) ? settings_->singleDryerDurationMinutes[1] : 5)
+                                 : ((settings_ && settings_->singleDryerDurationMinutes[0] > 0) ? settings_->singleDryerDurationMinutes[0] : 28);
+    const uint16_t totalMin = (option == 2) ? (baseMin * m) : baseMin;
     String dName = (option == 1)
-                       ? ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ເລີ່ມອົບ)")
-                       : ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ຕໍ່ເວລາ)");
-    if (option == 2 && activeMultiplier_ > 1) {
-      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(activeMultiplier_), priceText.c_str());
+                       ? ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ເລີ່ມ " + String(totalMin) + "m)")
+                       : ("ເຄື່ອງອົບດ່ຽວ #" + d1 + " (ຕໍ່ +" + String(totalMin) + "m)");
+    if (option == 2 && m > 1) {
+      snprintf(buf, sizeof(buf), "%s x%u | ລາຄາ: %s", dName.c_str(), static_cast<unsigned>(m), priceText.c_str());
     } else {
       snprintf(buf, sizeof(buf), "%s | ລາຄາ: %s", dName.c_str(), priceText.c_str());
     }
@@ -5989,11 +6033,15 @@ void WasherView::updatePulseTimingDisplay() {
 void WasherView::refreshTimerTabUi() {
   if (!settings_) return;
   const bool isSingleDryer = (deviceMode_ == MODE_SINGLE_DRYER);
+  const bool isDualDryer = (deviceMode_ == MODE_DRYER);
+  static const char* kSdTimerLabels[4] = {"OPT 1 (Start)", "OPT 2 (Ext)", "OPTION 3 (--)", "OPTION 4 (--)"};
+  static const char* kDdTimerLabels[4] = {"OPT 1 (#1 Start)", "OPT 2 (#2 Start)", "OPT 3 (#1 Ext)", "OPT 4 (#2 Ext)"};
   for (uint8_t i = 0; i < 4; ++i) {
     if (timerRowOptLabels_[i]) {
       if (isSingleDryer) {
-        static const char* kSdTimerLabels[4] = {"OPT 1 (Start)", "OPT 2 (Ext)", "OPTION 3 (--)", "OPTION 4 (--)"};
         lv_label_set_text(timerRowOptLabels_[i], kSdTimerLabels[i]);
+      } else if (isDualDryer) {
+        lv_label_set_text(timerRowOptLabels_[i], kDdTimerLabels[i]);
       } else {
         lv_label_set_text(timerRowOptLabels_[i], ("OPTION " + String(i + 1)).c_str());
       }
