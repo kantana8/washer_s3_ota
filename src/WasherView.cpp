@@ -4377,12 +4377,12 @@ void WasherView::buildSettings() {
   lv_obj_clear_flag(displayTab, LV_OBJ_FLAG_SCROLLABLE);
 
   // ---- Brightness Control Row ----
-  makeLabel(displayTab, "ປັບຄວາມສະຫວ່າງຈໍ", 8, 2, &notosanslao_shaped_20);
-  brightnessValue_ = makeLabel(displayTab, String(settings_->brightness).c_str(), 400, 4, &lv_font_montserrat_20);
+  makeLabel(displayTab, "ປັບຄວາມສະຫວ່າງຈໍ", 8, 0, &notosanslao_shaped_20);
+  brightnessValue_ = makeLabel(displayTab, String(settings_->brightness).c_str(), 400, 2, &lv_font_montserrat_20);
 
   lv_obj_t* brMinusBtn = lv_btn_create(displayTab);
-  lv_obj_set_size(brMinusBtn, 52, 40);
-  lv_obj_set_pos(brMinusBtn, 8, 42);
+  lv_obj_set_size(brMinusBtn, 52, 36);
+  lv_obj_set_pos(brMinusBtn, 8, 28);
   lv_obj_set_style_bg_color(brMinusBtn, lv_color_hex(0x263746), 0);
   lv_obj_set_style_radius(brMinusBtn, 6, 0);
   lv_obj_add_event_cb(brMinusBtn, brightnessStepEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(-15)));
@@ -4391,15 +4391,15 @@ void WasherView::buildSettings() {
   lv_obj_center(brMinusLbl);
 
   brightnessSlider_ = lv_slider_create(displayTab);
-  lv_obj_set_size(brightnessSlider_, 310, 18);
-  lv_obj_set_pos(brightnessSlider_, 76, 53);
+  lv_obj_set_size(brightnessSlider_, 310, 16);
+  lv_obj_set_pos(brightnessSlider_, 76, 38);
   lv_slider_set_range(brightnessSlider_, 10, 255);
   lv_slider_set_value(brightnessSlider_, settings_->brightness, LV_ANIM_OFF);
   lv_obj_add_event_cb(brightnessSlider_, brightnessEvent, LV_EVENT_VALUE_CHANGED, this);
 
   lv_obj_t* brPlusBtn = lv_btn_create(displayTab);
-  lv_obj_set_size(brPlusBtn, 52, 40);
-  lv_obj_set_pos(brPlusBtn, 402, 42);
+  lv_obj_set_size(brPlusBtn, 52, 36);
+  lv_obj_set_pos(brPlusBtn, 402, 28);
   lv_obj_set_style_bg_color(brPlusBtn, lv_color_hex(0x1686C3), 0);
   lv_obj_set_style_radius(brPlusBtn, 6, 0);
   lv_obj_add_event_cb(brPlusBtn, brightnessStepEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(+15)));
@@ -4408,12 +4408,12 @@ void WasherView::buildSettings() {
   lv_obj_center(brPlusLbl);
 
   // ---- Volume Control Row ----
-  makeLabel(displayTab, "ປັບລະດັບສຽງບິບ", 8, 102, &notosanslao_shaped_20);
-  volumeValue_ = makeLabel(displayTab, (String(settings_->volume) + "%").c_str(), 394, 104, &lv_font_montserrat_20);
+  makeLabel(displayTab, "ປັບລະດັບສຽງບິບ", 8, 72, &notosanslao_shaped_20);
+  volumeValue_ = makeLabel(displayTab, (String(settings_->volume) + "%").c_str(), 394, 74, &lv_font_montserrat_20);
 
   lv_obj_t* volMinusBtn = lv_btn_create(displayTab);
-  lv_obj_set_size(volMinusBtn, 52, 40);
-  lv_obj_set_pos(volMinusBtn, 8, 142);
+  lv_obj_set_size(volMinusBtn, 52, 36);
+  lv_obj_set_pos(volMinusBtn, 8, 100);
   lv_obj_set_style_bg_color(volMinusBtn, lv_color_hex(0x263746), 0);
   lv_obj_set_style_radius(volMinusBtn, 6, 0);
   lv_obj_add_event_cb(volMinusBtn, volumeStepEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(-10)));
@@ -4422,15 +4422,15 @@ void WasherView::buildSettings() {
   lv_obj_center(volMinusLbl);
 
   volumeSlider_ = lv_slider_create(displayTab);
-  lv_obj_set_size(volumeSlider_, 310, 18);
-  lv_obj_set_pos(volumeSlider_, 76, 153);
+  lv_obj_set_size(volumeSlider_, 310, 16);
+  lv_obj_set_pos(volumeSlider_, 76, 110);
   lv_slider_set_range(volumeSlider_, 0, 100);
   lv_slider_set_value(volumeSlider_, settings_->volume, LV_ANIM_OFF);
   lv_obj_add_event_cb(volumeSlider_, volumeEvent, LV_EVENT_ALL, this);
 
   lv_obj_t* volPlusBtn = lv_btn_create(displayTab);
-  lv_obj_set_size(volPlusBtn, 52, 40);
-  lv_obj_set_pos(volPlusBtn, 402, 142);
+  lv_obj_set_size(volPlusBtn, 52, 36);
+  lv_obj_set_pos(volPlusBtn, 402, 100);
   lv_obj_set_style_bg_color(volPlusBtn, lv_color_hex(0x20A765), 0);
   lv_obj_set_style_radius(volPlusBtn, 6, 0);
   lv_obj_add_event_cb(volPlusBtn, volumeStepEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(+10)));
@@ -4438,8 +4438,33 @@ void WasherView::buildSettings() {
   lv_label_set_text(volPlusLbl, LV_SYMBOL_PLUS);
   lv_obj_center(volPlusLbl);
 
-  lv_obj_t* dispNote = makeLabel(displayTab, "ກົດປຸ່ມ SAVE ດ້ານເທິງຂວາ ເພື່ອບັນທຶກຄ່າ", 8, 192, &notosanslao_shaped_20);
-  lv_obj_set_style_text_color(dispNote, lv_color_hex(0x566573), 0);
+  // ---- Screen Rotation (0° Normal / 180° Upside-Down Mounting) ----
+  makeLabel(displayTab, "ໝູນໜ້າຈໍ (ກັບຫົວກ່ອງ)", 8, 144, &notosanslao_shaped_20);
+  rotationValue_ = makeLabel(displayTab, settings_->screenFlipped ? "180°" : "0°", 394, 144, &notosanslao_shaped_20);
+
+  rotateNormalBtn_ = lv_btn_create(displayTab);
+  lv_obj_set_size(rotateNormalBtn_, 216, 42);
+  lv_obj_set_pos(rotateNormalBtn_, 8, 174);
+  lv_obj_set_style_radius(rotateNormalBtn_, 8, 0);
+  lv_obj_add_event_cb(rotateNormalBtn_, screenRotationEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(0)));
+  lv_obj_t* rotNormLbl = lv_label_create(rotateNormalBtn_);
+  lv_label_set_text(rotNormLbl, shapeLaoText("ປົກກະຕິ (0°)").c_str());
+  lv_obj_set_style_text_font(rotNormLbl, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(rotNormLbl, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(rotNormLbl);
+
+  rotateFlipBtn_ = lv_btn_create(displayTab);
+  lv_obj_set_size(rotateFlipBtn_, 216, 42);
+  lv_obj_set_pos(rotateFlipBtn_, 238, 174);
+  lv_obj_set_style_radius(rotateFlipBtn_, 8, 0);
+  lv_obj_add_event_cb(rotateFlipBtn_, screenRotationEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<uintptr_t>(1)));
+  lv_obj_t* rotFlipLbl = lv_label_create(rotateFlipBtn_);
+  lv_label_set_text(rotFlipLbl, shapeLaoText("ກັບຫົວ (180°)").c_str());
+  lv_obj_set_style_text_font(rotFlipLbl, &notosanslao_shaped_20, 0);
+  lv_obj_set_style_text_color(rotFlipLbl, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_center(rotFlipLbl);
+
+  updateRotationUi();
 
   lv_obj_add_event_cb(wifiSsidInput_, textAreaEvent, LV_EVENT_FOCUSED, reinterpret_cast<void*>(0));
   lv_obj_add_event_cb(wifiPasswordInput_, textAreaEvent, LV_EVENT_FOCUSED, reinterpret_cast<void*>(0));
@@ -4654,6 +4679,7 @@ void WasherView::show(Page page) {
     refreshTimerTabUi();
     updateModeSelectorUi();
     updateOptionTabDisplay();
+    updateRotationUi();
   }
 
   if (page != Page::Settings) {
@@ -4666,6 +4692,7 @@ void WasherView::show(Page page) {
       settings_->load();
       washerui::App.brightness(settings_->brightness);
       washerui::App.volume(settings_->volume);
+      washerui::App.rotation180(settings_->screenFlipped);
     }
   }
 }
@@ -6632,6 +6659,36 @@ void WasherView::volumeStepEvent(lv_event_t* event) {
   if (instance_->listener_) instance_->listener_->beep(1);
 }
 
+void WasherView::updateRotationUi() {
+  if (!settings_) return;
+  const bool flipped = settings_->screenFlipped;
+  if (rotationValue_) {
+    lv_label_set_text(rotationValue_, flipped ? "180°" : "0°");
+    lv_obj_set_style_text_color(rotationValue_, lv_color_hex(flipped ? 0xD97706 : 0x0A5C9E), 0);
+  }
+  if (rotateNormalBtn_) {
+    lv_obj_set_style_bg_color(rotateNormalBtn_, lv_color_hex(!flipped ? 0x0EA5E9 : 0x263746), 0);
+    lv_obj_set_style_border_width(rotateNormalBtn_, !flipped ? 2 : 1, 0);
+    lv_obj_set_style_border_color(rotateNormalBtn_, lv_color_hex(!flipped ? 0xBAE6FD : 0x475569), 0);
+  }
+  if (rotateFlipBtn_) {
+    lv_obj_set_style_bg_color(rotateFlipBtn_, lv_color_hex(flipped ? 0xD97706 : 0x263746), 0);
+    lv_obj_set_style_border_width(rotateFlipBtn_, flipped ? 2 : 1, 0);
+    lv_obj_set_style_border_color(rotateFlipBtn_, lv_color_hex(flipped ? 0xFDE047 : 0x475569), 0);
+  }
+}
+
+void WasherView::screenRotationEvent(lv_event_t* event) {
+  if (!instance_ || !instance_->settings_) return;
+  const bool targetFlipped = (reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)) != 0);
+  if (instance_->settings_->screenFlipped != targetFlipped) {
+    instance_->settings_->saveScreenFlip(targetFlipped);
+    washerui::App.rotation180(targetFlipped);
+  }
+  instance_->updateRotationUi();
+  if (instance_->listener_) instance_->listener_->beep(1);
+}
+
 void WasherView::wifiConnectEvent(lv_event_t* event) {
   if (!instance_ || !instance_->listener_) return;
   if (instance_->activeTargetTextArea_ && instance_->keyboardPreviewInput_) {
@@ -6714,6 +6771,7 @@ void WasherView::saveSettings() {
   }
   washerui::App.brightness(settings_->brightness);
   washerui::App.volume(settings_->volume);
+  washerui::App.rotation180(settings_->screenFlipped);
   if (keyboard_) lv_obj_add_flag(keyboard_, LV_OBJ_FLAG_HIDDEN);
   if (keyboardPreviewCont_) lv_obj_add_flag(keyboardPreviewCont_, LV_OBJ_FLAG_HIDDEN);
   activeTargetTextArea_ = nullptr;

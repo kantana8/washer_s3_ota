@@ -28,7 +28,7 @@ void setup() {
   esp_task_wdt_add(NULL);
 
   settings.load();
-  if (!washerui::App.begin(settings.brightness, settings.volume)) {
+  if (!washerui::App.begin(settings.brightness, settings.volume, settings.screenFlipped)) {
     Serial.println("Display initialization failed");
     return;
   }

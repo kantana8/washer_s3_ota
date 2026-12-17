@@ -77,6 +77,7 @@ class WasherView {
   static void brightnessStepEvent(lv_event_t* event);
   static void volumeEvent(lv_event_t* event);
   static void volumeStepEvent(lv_event_t* event);
+  static void screenRotationEvent(lv_event_t* event);
   static void wifiConnectEvent(lv_event_t* event);
   static void wifiScanEvent(lv_event_t* event);
   static void wifiPassToggleEvent(lv_event_t* event);
@@ -101,6 +102,7 @@ class WasherView {
   void updateOptionTabDisplay();
   void updatePulseTimingDisplay();
   void updateModeSelectorUi();
+  void updateRotationUi();
   void refreshTimerTabUi();
 
   void buildPages();
@@ -405,6 +407,9 @@ class WasherView {
   lv_obj_t* brightnessValue_ = nullptr;
   lv_obj_t* volumeSlider_ = nullptr;
   lv_obj_t* volumeValue_ = nullptr;
+  lv_obj_t* rotationValue_ = nullptr;
+  lv_obj_t* rotateNormalBtn_ = nullptr;
+  lv_obj_t* rotateFlipBtn_ = nullptr;
   lv_obj_t* modeBtns_[4] = {};
   lv_obj_t* modeLockLabel_ = nullptr;
   uint8_t selectedOptionTab_ = 0;

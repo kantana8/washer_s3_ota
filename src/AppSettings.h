@@ -67,6 +67,7 @@ struct AppSettings {
   uint16_t pulseOffMs = 120;
   uint8_t brightness = 255;
   uint8_t volume = 100;
+  bool screenFlipped = false;
   String settingsPin = "8998";
   String wifiSsid = "UNITEL_Kan_plus";
   String wifiPassword = "Kan898998";
@@ -81,6 +82,7 @@ struct AppSettings {
   void saveGatewayMode(bool bcelMode);
   void saveDeviceMode(uint8_t mode);
   void saveDryerNumbers(const String& no1, const String& no2);
+  void saveScreenFlip(bool flipped);
   const char* modeString() const;
   static uint8_t parseModeString(const String& str, uint8_t fallback = MODE_WASHER);
 };

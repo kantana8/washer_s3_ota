@@ -177,11 +177,13 @@ class ES8311Audio {
 
 class Application {
  public:
-  bool begin(uint8_t brightness = 255, uint8_t volume = 100);
+  bool begin(uint8_t brightness = 255, uint8_t volume = 100, bool rotated_180 = false);
   void update();
   void brightness(uint8_t value);
   void volume(uint8_t value);
   uint8_t volume() const { return audio_.volume(); }
+  void rotation180(bool flipped);
+  bool rotation180() const { return rotated_180_; }
   void playSpeakerBeep(uint16_t freq_hz = 2400, uint32_t duration_ms = 100);
   ES3C35PDisplay& display() { return display_; }
   bool touchAvailable() const { return touch_.available(); }
@@ -221,6 +223,7 @@ class Application {
   uint32_t last_touch_at_ = 0;
   lv_color_t* draw_buffer_[2] = {nullptr, nullptr};
   uint16_t* rot_buffer_ = nullptr;
+  bool rotated_180_ = false;
   uint8_t* cap_rle_buf_ = nullptr;
   size_t cap_rle_max_ = 0;
   size_t cap_rle_len_ = 0;

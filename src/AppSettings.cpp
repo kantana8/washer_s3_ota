@@ -77,6 +77,7 @@ void AppSettings::load() {
     brightness = preferences.getUChar("brightness", brightness);
     volume = preferences.getUChar("volume", volume);
     if (volume > 100) volume = 100;
+    screenFlipped = preferences.getBool("scr_flip", screenFlipped);
     if (preferences.isKey("pin")) {
       settingsPin = preferences.getString("pin", settingsPin);
       if (settingsPin.isEmpty() || settingsPin == "1234") {
@@ -164,6 +165,7 @@ void AppSettings::save() const {
   preferences.putString("mqtt_pass", mqttPassword);
   preferences.putUChar("brightness", brightness);
   preferences.putUChar("volume", volume);
+  preferences.putBool("scr_flip", screenFlipped);
   preferences.putString("pin", settingsPin);
   preferences.putString("wifi_ssid", wifiSsid);
   preferences.putString("wifi_pass", wifiPassword);
@@ -236,6 +238,15 @@ void AppSettings::saveDryerNumbers(const String& no1, const String& no2) {
   if (preferences.begin("washer", false)) {
     preferences.putString("dryer_no1", dryerNo[0]);
     preferences.putString("dryer_no2", dryerNo[1]);
+    preferences.end();
+  }
+}
+
+void AppSettings::saveScreenFlip(bool flipped) {
+  screenFlipped = flipped;
+  Preferences preferences;
+  if (preferences.begin("washer", false)) {
+    preferences.putBool("scr_flip", screenFlipped);
     preferences.end();
   }
 }

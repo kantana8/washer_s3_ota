@@ -783,8 +783,9 @@ bool Application::allocateDrawBuffers() {
   return false;
 }
 
-bool Application::begin(uint8_t initial_brightness, uint8_t initial_volume) {
+bool Application::begin(uint8_t initial_brightness, uint8_t initial_volume, bool rotated_180) {
   instance_ = this;
+  rotated_180_ = rotated_180;
 
   // Initialize shared onboard I2C bus (SDA = IO38, SCL = IO39) for Touch and ES8311 Audio
   Wire.begin(PinI2cSda, PinI2cScl, 400000U);
@@ -835,19 +836,27 @@ void Application::volume(uint8_t value) {
   audio_.setVolume(value);
 }
 
+void Application::rotation180(bool flipped) {
+  if (rotated_180_ == flipped) return;
+  rotated_180_ = flipped;
+  lv_obj_t* scr = lv_scr_act();
+  if (scr) lv_obj_invalidate(scr);
+}
+
 void Application::playSpeakerBeep(uint16_t freq_hz, uint32_t duration_ms) {
   audio_.playTone(freq_hz, duration_ms);
 }
 
 void Application::rounder(lv_disp_drv_t*, lv_area_t* area) {
-  // Align Landscape Y (0..319) to 4-pixel boundaries so Portrait X (319 - ly) is 4-pixel aligned for ST77922
+  // Align Landscape Y (0..319) to 4-pixel boundaries so Portrait X (319 - ly or ly) is 4-pixel aligned for ST77922
   area->y1 = area->y1 & ~3;
   area->y2 = (area->y2 | 3);
 }
 
 // Rotate Landscape LVGL area [x1..x2, y1..y2] (480x320) into Portrait ST77922 area (320x480)
 // with 4-pixel X-alignment required by ST77922 controller.
-// Mapping: Portrait px = 319 - ly, Portrait py = lx
+// Normal mapping (0°):   Portrait px = 319 - ly, Portrait py = lx
+// Flipped mapping (180°): Portrait px = ly,       Portrait py = 479 - lx
 void Application::flush(lv_disp_drv_t* lv_display, const lv_area_t* area, lv_color_t* pixels) {
   if (!instance_ || !instance_->rot_buffer_) {
     lv_disp_flush_ready(lv_display);
@@ -886,34 +895,51 @@ void Application::flush(lv_disp_drv_t* lv_display, const lv_area_t* area, lv_col
     }
   }
 
-  // Portrait bounds before 4-pixel rounding:
-  // px_raw1 = 319 - ly2, px_raw2 = 319 - ly1
-  // Align px1 down to multiple of 4, px2 up to multiple of 4 minus 1:
-  const int32_t px1 = ((319 - ly2) & ~3);
-  const int32_t px2 = (((319 - ly1) + 4) & ~3) - 1;
-  const int32_t py1 = lx1;
-  const int32_t py2 = lx2;
-
-  const int32_t pw = px2 - px1 + 1;  // Guaranteed multiple of 4
-  const int32_t ph = py2 - py1 + 1;  // == lw
-
   const auto* src = reinterpret_cast<const uint16_t*>(pixels);
   uint16_t* dst = instance_->rot_buffer_;
 
-  // Since ly2 = 319 - px1 and ly1 = 319 - px2 (due to rounder or exact match):
-  // If LVGL didn't align ly1/ly2 to 4, clamp source y to [ly1..ly2]
-  for (int32_t py = py1; py <= py2; ++py) {
-    const int32_t lx = py - lx1;
-    uint16_t* dst_row = dst + (py - py1) * pw;
-    for (int32_t px = px1; px <= px2; ++px) {
-      int32_t ly = 319 - px;
-      if (ly < ly1) ly = ly1;
-      else if (ly > ly2) ly = ly2;
-      dst_row[px - px1] = src[(ly - ly1) * lw + lx];
+  if (!instance_->rotated_180_) {
+    // Portrait bounds before 4-pixel rounding:
+    // px_raw1 = 319 - ly2, px_raw2 = 319 - ly1
+    // Align px1 down to multiple of 4, px2 up to multiple of 4 minus 1:
+    const int32_t px1 = ((319 - ly2) & ~3);
+    const int32_t px2 = (((319 - ly1) + 4) & ~3) - 1;
+    const int32_t py1 = lx1;
+    const int32_t py2 = lx2;
+    const int32_t pw = px2 - px1 + 1;  // Guaranteed multiple of 4
+
+    for (int32_t py = py1; py <= py2; ++py) {
+      const int32_t lx = py - lx1;
+      uint16_t* dst_row = dst + (py - py1) * pw;
+      for (int32_t px = px1; px <= px2; ++px) {
+        int32_t ly = 319 - px;
+        if (ly < ly1) ly = ly1;
+        else if (ly > ly2) ly = ly2;
+        dst_row[px - px1] = src[(ly - ly1) * lw + lx];
+      }
     }
+    instance_->display_.drawBitmap(px1, py1, px2 + 1, py2 + 1, dst);
+  } else {
+    // 180° Flipped Landscape -> Portrait: px = ly, py = 479 - lx
+    const int32_t px1 = (ly1 & ~3);
+    const int32_t px2 = (ly2 | 3);
+    const int32_t py1 = 479 - lx2;
+    const int32_t py2 = 479 - lx1;
+    const int32_t pw = px2 - px1 + 1;  // Guaranteed multiple of 4
+
+    for (int32_t py = py1; py <= py2; ++py) {
+      const int32_t lx = py2 - py;  // (479 - py) - lx1
+      uint16_t* dst_row = dst + (py - py1) * pw;
+      for (int32_t px = px1; px <= px2; ++px) {
+        int32_t ly = px;
+        if (ly < ly1) ly = ly1;
+        else if (ly > ly2) ly = ly2;
+        dst_row[px - px1] = src[(ly - ly1) * lw + lx];
+      }
+    }
+    instance_->display_.drawBitmap(px1, py1, px2 + 1, py2 + 1, dst);
   }
 
-  instance_->display_.drawBitmap(px1, py1, px2 + 1, py2 + 1, dst);
   lv_disp_flush_ready(lv_display);
 }
 
@@ -926,6 +952,10 @@ void Application::readTouch(lv_indev_drv_t*, lv_indev_data_t* data) {
   uint16_t x = 0;
   uint16_t y = 0;
   if (instance_->touch_.read(x, y)) {
+    if (instance_->rotated_180_) {
+      x = static_cast<uint16_t>((ES3C35PDisplay::ScreenWidth - 1) - x);
+      y = static_cast<uint16_t>((ES3C35PDisplay::ScreenHeight - 1) - y);
+    }
     data->state = LV_INDEV_STATE_PRESSED;
     data->point.x = x;
     data->point.y = y;
