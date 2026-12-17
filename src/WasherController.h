@@ -46,7 +46,7 @@ class WasherController : public WasherViewListener {
   void finishWash();
   void stopWash(bool notifyServer);
   void stopDryerCabinet(uint8_t cabIdx, bool notifyServer);
-  void beginRelayPulses(uint8_t count, uint8_t pin = config::RelayPin);
+  void beginRelayPulses(uint16_t count, uint8_t pin = config::RelayPin);
   bool isAnyMachineActive() const;
   void serviceWifi();
   void connectWifiProfile(uint8_t profile);

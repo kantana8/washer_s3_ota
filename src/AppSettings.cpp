@@ -134,7 +134,7 @@ void AppSettings::load() {
     vendingMax = preferences.getUInt("v_max", vendingMax);
     vendingInitial = preferences.getUInt("v_init", vendingInitial);
     lakPerPulse = preferences.getUInt("lak_pulse", lakPerPulse);
-    if (lakPerPulse == 0) lakPerPulse = 5000;
+    if (lakPerPulse < 50) lakPerPulse = 5000;
     pulseOnMs = preferences.getUShort("p_on_ms", pulseOnMs);
     if (pulseOnMs < 10 || pulseOnMs > 2000) pulseOnMs = 80;
     pulseOffMs = preferences.getUShort("p_off_ms", pulseOffMs);

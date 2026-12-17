@@ -3682,14 +3682,14 @@ void WasherView::setPromo(const PromoState& promo) {
 }
 
 uint32_t WasherView::effectiveVendingStep() const {
-  const uint32_t lakP = (settings_ && settings_->lakPerPulse > 0) ? settings_->lakPerPulse : 5000;
+  const uint32_t lakP = (settings_ && settings_->lakPerPulse >= 50) ? settings_->lakPerPulse : 5000;
   uint32_t step = (settings_ && settings_->vendingStep > 0) ? settings_->vendingStep : lakP;
   if (step < lakP) step = lakP;
   if (lakP > 0 && (step % lakP) != 0) {
     step = ((step + (lakP / 2)) / lakP) * lakP;
     if (step < lakP) step = lakP;
   }
-  return step > 0 ? step : 1000;
+  return step > 0 ? step : 100;
 }
 
 void WasherView::refreshVendingUi() {
@@ -4214,6 +4214,7 @@ void WasherView::buildSettings() {
     lv_obj_set_style_bg_color(b, lv_color_hex(adjBtns[i].color), 0);
     lv_obj_set_style_radius(b, 6, 0);
     lv_obj_add_event_cb(b, optionPulseAdjustEvent, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(adjBtns[i].diff)));
+    lv_obj_add_event_cb(b, optionPulseAdjustEvent, LV_EVENT_LONG_PRESSED_REPEAT, reinterpret_cast<void*>(static_cast<intptr_t>(adjBtns[i].diff)));
     lv_obj_t* l = lv_label_create(b);
     optionAdjBtnLabels_[i] = l;
     lv_label_set_text(l, adjBtns[i].label);
@@ -4230,6 +4231,8 @@ void WasherView::buildSettings() {
   lv_obj_set_style_border_width(valBox, 2, 0);
   lv_obj_set_style_radius(valBox, 6, 0);
   lv_obj_clear_flag(valBox, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(valBox, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(valBox, optionValueBoxClicked, LV_EVENT_CLICKED, this);
 
   optionPulseLabel_ = lv_label_create(valBox);
   lv_label_set_text_fmt(optionPulseLabel_, "%u", settings_->pulseCount[0]);
@@ -4687,6 +4690,7 @@ void WasherView::show(Page page) {
     if (keyboardPreviewCont_) lv_obj_add_flag(keyboardPreviewCont_, LV_OBJ_FLAG_HIDDEN);
     if (saveBackdrop_) lv_obj_add_flag(saveBackdrop_, LV_OBJ_FLAG_HIDDEN);
     if (saveModal_) lv_obj_add_flag(saveModal_, LV_OBJ_FLAG_HIDDEN);
+    editingVendingValue_ = false;
     activeTargetTextArea_ = nullptr;
     if (prevPage == Page::Settings && page != Page::WifiScan && settings_) {
       settings_->load();
@@ -5686,11 +5690,14 @@ void WasherView::textAreaEvent(lv_event_t* event) {
 }
 
 void WasherView::showKeyboard(lv_obj_t* textArea, bool numeric) {
+  editingVendingValue_ = false;
   activeTargetTextArea_ = textArea;
   if (!keyboard_ || !keyboardPreviewCont_ || !keyboardPreviewInput_) return;
 
   const char* currentText = lv_textarea_get_text(textArea);
   bool isPassword = lv_textarea_get_password_mode(textArea);
+  lv_textarea_set_accepted_chars(keyboardPreviewInput_, numeric ? "0123456789" : nullptr);
+  lv_textarea_set_max_length(keyboardPreviewInput_, 0);
   lv_textarea_set_password_mode(keyboardPreviewInput_, isPassword);
   lv_textarea_set_text(keyboardPreviewInput_, currentText ? currentText : "");
   
@@ -5715,9 +5722,116 @@ void WasherView::optionTabSelectEvent(lv_event_t* event) {
   instance_->updateOptionTabDisplay();
 }
 
+void WasherView::optionValueBoxClicked(lv_event_t*) {
+  if (!instance_ || !instance_->settings_ || instance_->deviceMode_ != MODE_VENDING) return;
+  if (instance_->listener_) instance_->listener_->beep(1);
+  if (!instance_->keyboard_ || !instance_->keyboardPreviewCont_ || !instance_->keyboardPreviewInput_) return;
+
+  uint8_t currentIdx = instance_->selectedOptionTab_ < 4 ? instance_->selectedOptionTab_ : 0;
+  uint32_t curVal = instance_->settings_->lakPerPulse;
+  if (currentIdx == 1) curVal = instance_->settings_->vendingInitial;
+  else if (currentIdx == 2) curVal = instance_->settings_->vendingStep;
+  else if (currentIdx == 3) curVal = instance_->settings_->vendingMax;
+
+  instance_->activeTargetTextArea_ = nullptr;
+  instance_->editingVendingValue_ = true;
+  lv_textarea_set_password_mode(instance_->keyboardPreviewInput_, false);
+  lv_textarea_set_accepted_chars(instance_->keyboardPreviewInput_, "0123456789");
+  lv_textarea_set_max_length(instance_->keyboardPreviewInput_, 7);
+  lv_textarea_set_text(instance_->keyboardPreviewInput_, String(curVal).c_str());
+
+  lv_keyboard_set_textarea(instance_->keyboard_, instance_->keyboardPreviewInput_);
+  lv_keyboard_set_mode(instance_->keyboard_, LV_KEYBOARD_MODE_NUMBER);
+
+  lv_obj_clear_flag(instance_->keyboardPreviewCont_, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(instance_->keyboard_, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_move_foreground(instance_->keyboardPreviewCont_);
+  lv_obj_move_foreground(instance_->keyboard_);
+}
+
+void WasherView::applyVendingKeyboardValue(const char* txt) {
+  if (!settings_ || !txt || txt[0] == '\0' || deviceMode_ != MODE_VENDING) return;
+  int64_t raw = atoll(txt);
+  if (raw <= 0) return;
+
+  uint8_t currentIdx = selectedOptionTab_ < 4 ? selectedOptionTab_ : 0;
+  if (currentIdx == 0) {
+    if (raw < 50) raw = 50;
+    if (raw > 100000) raw = 100000;
+    const uint32_t newLak = static_cast<uint32_t>(raw);
+    settings_->lakPerPulse = newLak;
+    settings_->vendingStep = newLak;
+    settings_->vendingMin  = newLak;
+    if (settings_->vendingMax < newLak) settings_->vendingMax = newLak;
+    if (settings_->vendingInitial < newLak) {
+      settings_->vendingInitial = newLak;
+    } else if ((settings_->vendingInitial % newLak) != 0) {
+      settings_->vendingInitial = ((settings_->vendingInitial + newLak - 1) / newLak) * newLak;
+    }
+    if (settings_->vendingInitial > settings_->vendingMax) {
+      settings_->vendingInitial = (settings_->vendingMax / newLak) * newLak;
+      if (settings_->vendingInitial < newLak) settings_->vendingInitial = newLak;
+    }
+    vendingAmount_ = settings_->vendingInitial;
+  } else if (currentIdx == 1) {
+    const uint32_t step = effectiveVendingStep();
+    const uint32_t maxLim = (settings_->vendingMax >= step && settings_->vendingMax <= 500000) ? settings_->vendingMax : 500000;
+    if (raw < static_cast<int64_t>(step)) raw = step;
+    if (raw > static_cast<int64_t>(maxLim)) raw = maxLim;
+    uint32_t aligned = static_cast<uint32_t>(raw);
+    if ((aligned % step) != 0) {
+      aligned = ((aligned + (step / 2)) / step) * step;
+      if (aligned < step) aligned = step;
+      if (aligned > maxLim) aligned = (maxLim / step) * step;
+    }
+    settings_->vendingInitial = aligned;
+    settings_->vendingMin = step;
+    vendingAmount_ = aligned;
+  } else if (currentIdx == 2) {
+    const uint32_t lakP = settings_->lakPerPulse >= 50 ? settings_->lakPerPulse : 1000;
+    if (raw < static_cast<int64_t>(lakP)) raw = lakP;
+    if (raw > 100000) raw = 100000;
+    uint32_t newStep = static_cast<uint32_t>(raw);
+    if ((newStep % lakP) != 0) {
+      newStep = ((newStep + (lakP / 2)) / lakP) * lakP;
+      if (newStep < lakP) newStep = lakP;
+      if (newStep > 100000) newStep = (100000 / lakP) * lakP;
+    }
+    settings_->vendingStep = newStep;
+    settings_->vendingMin  = newStep;
+    if (settings_->vendingMax < newStep) settings_->vendingMax = newStep;
+    if (settings_->vendingInitial < newStep) {
+      settings_->vendingInitial = newStep;
+    } else if ((settings_->vendingInitial % newStep) != 0) {
+      settings_->vendingInitial = ((settings_->vendingInitial + newStep - 1) / newStep) * newStep;
+    }
+    if (settings_->vendingInitial > settings_->vendingMax) {
+      settings_->vendingInitial = (settings_->vendingMax / newStep) * newStep;
+      if (settings_->vendingInitial < newStep) settings_->vendingInitial = newStep;
+    }
+    vendingAmount_ = settings_->vendingInitial;
+  } else {
+    const uint32_t step = effectiveVendingStep();
+    if (raw < static_cast<int64_t>(step)) raw = step;
+    if (raw > 1000000) raw = 1000000;
+    uint32_t newMax = static_cast<uint32_t>(raw);
+    if ((newMax % step) != 0) {
+      newMax = (newMax / step) * step;
+      if (newMax < step) newMax = step;
+    }
+    settings_->vendingMax = newMax;
+    if (settings_->vendingInitial > newMax) {
+      settings_->vendingInitial = newMax;
+      vendingAmount_ = newMax;
+    }
+  }
+  refreshVendingUi();
+  updateOptionTabDisplay();
+}
+
 void WasherView::optionPulseAdjustEvent(lv_event_t* event) {
   if (!instance_ || !instance_->settings_) return;
-  if (instance_->listener_) instance_->listener_->beep(1);
+  if (lv_event_get_code(event) == LV_EVENT_CLICKED && instance_->listener_) instance_->listener_->beep(1);
   const int diff = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
   uint8_t currentIdx = instance_->selectedOptionTab_;
   if (currentIdx >= 4) currentIdx = 0;
@@ -5725,42 +5839,58 @@ void WasherView::optionPulseAdjustEvent(lv_event_t* event) {
   if (instance_->deviceMode_ == MODE_VENDING) {
     const int64_t lakDiff = static_cast<int64_t>(diff) * 1000LL;
     if (currentIdx == 0) {
-      int64_t v = static_cast<int64_t>(instance_->settings_->lakPerPulse) + lakDiff;
-      if (v < 1000) v = 1000;
+      const int64_t fineDelta = (diff == -5) ? -500LL : (diff == -1) ? -50LL : (diff == 1) ? 50LL : 500LL;
+      const int64_t cur = static_cast<int64_t>(instance_->settings_->lakPerPulse);
+      int64_t v = cur + fineDelta;
+      if (fineDelta == -500LL && cur > 100 && v < 100) v = 100;
+      if (v < 50) v = 50;
       if (v > 100000) v = 100000;
       uint32_t newLak = static_cast<uint32_t>(v);
       instance_->settings_->lakPerPulse = newLak;
       // Sync Step +/- and Min with LAK/Pulse, and align Initial
       instance_->settings_->vendingStep = newLak;
       instance_->settings_->vendingMin  = newLak;
+      if (instance_->settings_->vendingMax < newLak) instance_->settings_->vendingMax = newLak;
       if (instance_->settings_->vendingInitial < newLak) {
         instance_->settings_->vendingInitial = newLak;
       } else if ((instance_->settings_->vendingInitial % newLak) != 0) {
         instance_->settings_->vendingInitial = ((instance_->settings_->vendingInitial + newLak - 1) / newLak) * newLak;
       }
+      if (instance_->settings_->vendingInitial > instance_->settings_->vendingMax) {
+        instance_->settings_->vendingInitial = (instance_->settings_->vendingMax / newLak) * newLak;
+        if (instance_->settings_->vendingInitial < newLak) instance_->settings_->vendingInitial = newLak;
+      }
       instance_->vendingAmount_ = instance_->settings_->vendingInitial;
       instance_->refreshVendingUi();
     } else if (currentIdx == 1) {
       const uint32_t step = instance_->effectiveVendingStep();
+      const uint32_t maxLim = (instance_->settings_->vendingMax >= step && instance_->settings_->vendingMax <= 500000)
+                                  ? instance_->settings_->vendingMax
+                                  : 500000;
       int64_t v = static_cast<int64_t>(instance_->settings_->vendingInitial) + static_cast<int64_t>(diff) * static_cast<int64_t>(step);
       if (v < static_cast<int64_t>(step)) v = step;
-      if (v > 500000) v = (500000 / step) * step;
+      if (v > static_cast<int64_t>(maxLim)) v = (maxLim / step) * step;
       instance_->settings_->vendingInitial = static_cast<uint32_t>(v);
       instance_->settings_->vendingMin = step;
       instance_->vendingAmount_ = static_cast<uint32_t>(v);
       instance_->refreshVendingUi();
     } else if (currentIdx == 2) {
-      const uint32_t lakP = instance_->settings_->lakPerPulse > 0 ? instance_->settings_->lakPerPulse : 1000;
+      const uint32_t lakP = instance_->settings_->lakPerPulse >= 50 ? instance_->settings_->lakPerPulse : 1000;
       int64_t v = static_cast<int64_t>(instance_->settings_->vendingStep) + static_cast<int64_t>(diff) * static_cast<int64_t>(lakP);
       if (v < static_cast<int64_t>(lakP)) v = lakP;
       if (v > 100000) v = (100000 / lakP) * lakP;
       uint32_t newStep = static_cast<uint32_t>(v);
       instance_->settings_->vendingStep = newStep;
       instance_->settings_->vendingMin  = newStep;
+      if (instance_->settings_->vendingMax < newStep) instance_->settings_->vendingMax = newStep;
       if (instance_->settings_->vendingInitial < newStep) {
         instance_->settings_->vendingInitial = newStep;
       } else if ((instance_->settings_->vendingInitial % newStep) != 0) {
         instance_->settings_->vendingInitial = ((instance_->settings_->vendingInitial + newStep - 1) / newStep) * newStep;
+      }
+      if (instance_->settings_->vendingInitial > instance_->settings_->vendingMax) {
+        instance_->settings_->vendingInitial = (instance_->settings_->vendingMax / newStep) * newStep;
+        if (instance_->settings_->vendingInitial < newStep) instance_->settings_->vendingInitial = newStep;
       }
       instance_->vendingAmount_ = instance_->settings_->vendingInitial;
       instance_->refreshVendingUi();
@@ -5899,7 +6029,14 @@ void WasherView::updateOptionTabDisplay() {
   static const char* kSingleDryerTabNames[4] = {"OPT 1 Start", "OPT 2 Ext", "--", "--"};
   static const char* kVendTabNames[4] = {"LAK/Pulse", "Initial", "Step +/-", "Max LAK"};
   static const char* kOptAdjLabels[4] = {"-5", "-1", "+1", "+5"};
-  static const char* kVendAdjLabels[4] = {"-5K", "-1K", "+1K", "+5K"};
+  static const char* kVendLppAdjLabels[4] = {"-500", "-50", "+50", "+500"};
+  static const char* kVendMultAdjLabels[4] = {"-5x", "-1x", "+1x", "+5x"};
+  static const char* kVendMaxAdjLabels[4] = {"-5K", "-1K", "+1K", "+5K"};
+
+  uint8_t currentIdx = selectedOptionTab_ < 4 ? selectedOptionTab_ : 0;
+  if (isSingleDryer && currentIdx >= 2) currentIdx = 0;
+  const char** vendAdjLabels = (currentIdx == 0) ? kVendLppAdjLabels
+                                                 : ((currentIdx == 3) ? kVendMaxAdjLabels : kVendMultAdjLabels);
 
   for (uint8_t i = 0; i < 4; ++i) {
     const bool disabledTab = isSingleDryer && (i >= 2);
@@ -5919,20 +6056,17 @@ void WasherView::updateOptionTabDisplay() {
       lv_label_set_text(optionTabBtnLabels_[i], lbl);
     }
     if (optionAdjBtnLabels_[i]) {
-      lv_label_set_text(optionAdjBtnLabels_[i], isVending ? kVendAdjLabels[i] : kOptAdjLabels[i]);
+      lv_label_set_text(optionAdjBtnLabels_[i], isVending ? vendAdjLabels[i] : kOptAdjLabels[i]);
     }
   }
-
-  uint8_t currentIdx = selectedOptionTab_ < 4 ? selectedOptionTab_ : 0;
-  if (isSingleDryer && currentIdx >= 2) currentIdx = 0;
 
   if (optionCardTitleLabel_) {
     if (isVending) {
       static const char* kVendTitles[4] = {
-        "ລາຄາຕໍ່ 1 Pulse (LAK/Pulse):",
-        "ຍອດເງິນເລີ່ມຕົ້ນ (Initial LAK):",
-        "ຂັ້ນເພີ່ມ/ຫຼຸດ (Step LAK):",
-        "ຍອດເງິນສູງສຸດ (Max LAK):"
+        "ລາຄາຕໍ່ 1 Pulse (ແຕະຕົວເລກເພື່ອພິມ):",
+        "ຍອດເງິນເລີ່ມຕົ້ນ (ແຕະຕົວເລກເພື່ອພິມ):",
+        "ຂັ້ນເພີ່ມ/ຫຼຸດ (ແຕະຕົວເລກເພື່ອພິມ):",
+        "ຍອດເງິນສູງສຸດ (ແຕະຕົວເລກເພື່ອພິມ):"
       };
       lv_label_set_text(optionCardTitleLabel_, shapeLaoText(kVendTitles[currentIdx]).c_str());
     } else if (deviceMode_ == MODE_DRYER) {
@@ -6156,7 +6290,13 @@ void WasherView::keyboardEvent(lv_event_t* event) {
   if (!instance_) return;
   const lv_event_code_t code = lv_event_get_code(event);
   if (code == LV_EVENT_READY || code == LV_EVENT_CANCEL) {
-    if (instance_->activeTargetTextArea_ && instance_->keyboardPreviewInput_) {
+    if (instance_->editingVendingValue_) {
+      instance_->editingVendingValue_ = false;
+      if (code == LV_EVENT_READY && instance_->keyboardPreviewInput_) {
+        const char* txt = lv_textarea_get_text(instance_->keyboardPreviewInput_);
+        instance_->applyVendingKeyboardValue(txt ? txt : "");
+      }
+    } else if (instance_->activeTargetTextArea_ && instance_->keyboardPreviewInput_) {
       const char* txt = lv_textarea_get_text(instance_->keyboardPreviewInput_);
       lv_textarea_set_text(instance_->activeTargetTextArea_, txt ? txt : "");
     }
@@ -6715,6 +6855,11 @@ void WasherView::wifiConnectEvent(lv_event_t* event) {
 }
 
 void WasherView::saveSettings() {
+  if (editingVendingValue_ && keyboardPreviewInput_) {
+    const char* txt = lv_textarea_get_text(keyboardPreviewInput_);
+    editingVendingValue_ = false;
+    applyVendingKeyboardValue(txt ? txt : "");
+  }
   if (activeTargetTextArea_ && keyboardPreviewInput_) {
     const char* txt = lv_textarea_get_text(keyboardPreviewInput_);
     lv_textarea_set_text(activeTargetTextArea_, txt ? txt : "");

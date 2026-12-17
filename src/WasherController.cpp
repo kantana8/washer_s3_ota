@@ -25,7 +25,7 @@ struct RtcWashState {
 
 struct RelayJob {
   uint8_t pin;
-  uint8_t count;
+  uint16_t count;
   uint16_t onMs;
   uint16_t offMs;
 };
@@ -105,7 +105,7 @@ void relayTaskFunc(void* /*param*/) {
       const uint16_t offMs = (job.offMs >= 10 && job.offMs <= 2000) ? job.offMs : 120;
       Serial.printf("[RELAY] Firing %u hardware-precise pulses on IO%u (%ums HIGH / %ums LOW)\n",
                     job.count, targetPin, onMs, offMs);
-      for (uint8_t i = 0; i < job.count; ++i) {
+      for (uint16_t i = 0; i < job.count; ++i) {
         digitalWrite(targetPin, HIGH);
         vTaskDelay(pdMS_TO_TICKS(onMs));
         digitalWrite(targetPin, LOW);
@@ -1032,9 +1032,9 @@ void WasherController::handleMqtt(const String& topic, const String& message) {
         const String billId = String(doc["bill_id"] | "");
         const String manualTicketId = String(doc["manual_ticket_id"] | "");
         const String reqTopic = "v1/terminal/" + settings_.terminalId + "/req";
-        const uint32_t lpp = (settings_.lakPerPulse > 0) ? settings_.lakPerPulse : 5000;
+        const uint32_t lpp = (settings_.lakPerPulse >= 50) ? settings_.lakPerPulse : 5000;
         const uint32_t effAmt = amt > 0 ? amt : (selectedAmount_ > 0 ? selectedAmount_ : 10000);
-        const uint8_t totalPulses = static_cast<uint8_t>(min<uint32_t>(50U, max<uint32_t>(1U, effAmt / lpp)));
+        const uint16_t totalPulses = static_cast<uint16_t>(min<uint32_t>(2000U, max<uint32_t>(1U, effAmt / lpp)));
         const String refId = billId.length() > 0 ? billId : manualTicketId;
 
         if (action == "inject_credit_manual") {
@@ -1300,7 +1300,7 @@ void WasherController::publishConfiguration() {
       publish(settings_.terminalId + "/pulse/value" + String(i + 1), String(pArr[i]), true);
     }
   }
-  const uint32_t lpp = settings_.lakPerPulse > 0 ? settings_.lakPerPulse : 1000;
+  const uint32_t lpp = settings_.lakPerPulse >= 50 ? settings_.lakPerPulse : 5000;
   uint32_t vStep = settings_.vendingStep > 0 ? settings_.vendingStep : lpp;
   if (vStep < lpp) vStep = lpp;
   uint32_t vMin = settings_.vendingMin > 0 ? settings_.vendingMin : vStep;
@@ -1549,8 +1549,8 @@ void WasherController::startWash(uint8_t option, uint8_t multiplier, uint32_t cu
   // 3. VENDING MODE (MODE_VENDING: Custom Amount +/- Pulse Mode on IO45)
   if (settings_.deviceMode == MODE_VENDING) {
     const uint32_t amt = (customAmount > 0) ? customAmount : ((selectedAmount_ > 0) ? selectedAmount_ : 10000);
-    const uint32_t lpp = (settings_.lakPerPulse > 0) ? settings_.lakPerPulse : 5000;
-    const uint8_t pulseCount = static_cast<uint8_t>(min<uint32_t>(50U, max<uint32_t>(1U, amt / lpp)));
+    const uint32_t lpp = (settings_.lakPerPulse >= 50) ? settings_.lakPerPulse : 5000;
+    const uint16_t pulseCount = static_cast<uint16_t>(min<uint32_t>(2000U, max<uint32_t>(1U, amt / lpp)));
 
     beginRelayPulses(pulseCount, config::RelayPin);
     beep(2);
@@ -1689,7 +1689,7 @@ void WasherController::publishDryerCountdown(uint8_t cabIdx) {
   publish(countdownTopic(cabIdx + 1), json, true);
 }
 
-void WasherController::beginRelayPulses(uint8_t count, uint8_t pin) {
+void WasherController::beginRelayPulses(uint16_t count, uint8_t pin) {
   if (!count || !relayQueue) return;
   const uint16_t onMs = (settings_.pulseOnMs >= 10 && settings_.pulseOnMs <= 2000) ? settings_.pulseOnMs : 80;
   const uint16_t offMs = (settings_.pulseOffMs >= 10 && settings_.pulseOffMs <= 2000) ? settings_.pulseOffMs : 120;

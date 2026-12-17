@@ -87,7 +87,9 @@ class WasherView {
   static void wifiScanBackClicked(washerui::Object&, void* context);
   static void optionTabSelectEvent(lv_event_t* event);
   static void optionPulseAdjustEvent(lv_event_t* event);
+  static void optionValueBoxClicked(lv_event_t* event);
   static void optionTestRelayEvent(lv_event_t* event);
+  void applyVendingKeyboardValue(const char* txt);
   static void pulseTimingAdjustEvent(lv_event_t* event);
   static void dryerMultMinusEvent(lv_event_t* event);
   static void dryerMultPlusEvent(lv_event_t* event);
@@ -428,6 +430,7 @@ class WasherView {
   lv_obj_t* keyboardPreviewTitle_ = nullptr;
   lv_obj_t* keyboardPreviewInput_ = nullptr;
   lv_obj_t* activeTargetTextArea_ = nullptr;
+  bool editingVendingValue_ = false;
   lv_obj_t* saveBackdrop_ = nullptr;
   lv_obj_t* saveModal_ = nullptr;
   lv_obj_t* saveModalBar_ = nullptr;
